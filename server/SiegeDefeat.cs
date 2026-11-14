@@ -131,57 +131,11 @@ public sealed class SiegeDefeat(ItemHelper itemHelper, HandbookHelper handbook, 
         return [what];
     }
 
-    private const string WeaponRack = "24", SecondRack = "25", GearStands = "26";
-
-    // The most valuable things in the stash, on the weapon racks and on the mannequins, each with whatever's fitted to
-    // it: not money, and not a case with things in it. They go through all of it and take the best, wherever it was.
+    // The most valuable things in the stash, on the weapon racks and on the mannequins: they take the best of them.
     private List<(string Name, double Worth)> Steal(PmcData pmc, int count)
     {
-        var items = pmc.Inventory!.Items!;
-        string stash = pmc.Inventory.Stash?.ToString() ?? "";
-        var children = items.Where(i => i.ParentId is not null).ToLookup(i => i.ParentId!);
-        var byId = items.ToDictionary(i => i.Id.ToString());
-        // What hangs on the racks, and what each mannequin wears.
-        var displayed = new HashSet<string>();
-        var areas = pmc.Inventory.HideoutAreaStashes;
-        if (areas is not null)
-        {
-            foreach (string rack in new[] { WeaponRack, SecondRack })
-                if (areas.TryGetValue(rack, out var id))
-                    displayed.UnionWith(children[id.ToString()].Select(i => i.Id.ToString()));
-            if (areas.TryGetValue(GearStands, out var stands))
-                foreach (var stand in children[stands.ToString()])
-                    displayed.UnionWith(children[stand.Id.ToString()].Select(i => i.Id.ToString()));
-        }
-        bool InStash(Item item)
-        {
-            for (int depth = 0; depth < 12 && item.ParentId is not null; depth++)
-            {
-                if (item.ParentId == stash) return true;
-                if (!byId.TryGetValue(item.ParentId, out var up)) return false;
-                item = up;
-            }
-            return false;
-        }
-        IEnumerable<Item> Fitted(Item item) => children[item.Id.ToString()].SelectMany(c => new[] { c }.Concat(Fitted(c)));
-        double Value(Item item) => handbook.GetTemplatePrice(item.Template) * (item.Upd?.StackObjectsCount ?? 1) + Fitted(item).Sum(c => handbook.GetTemplatePrice(c.Template));
-
-        var picked = items
-            .Where(i => (i.Location is not null && InStash(i)) || displayed.Contains(i.Id.ToString()))
-            .Where(i => !itemHelper.IsOfBaseclass(i.Template, BaseClasses.MONEY))
-            .Where(i => !children[i.Id.ToString()].Any(c => c.Location is not null))
-            .Select(i => (Item: i, Worth: Value(i)))
-            .Where(p => p.Worth > 0)
-            .OrderByDescending(p => p.Worth)
-            .Take(count)
-            .ToList();
-        var gone = new HashSet<string>();
-        foreach (var (item, _) in picked)
-        {
-            gone.Add(item.Id.ToString());
-            foreach (var c in Fitted(item)) gone.Add(c.Id.ToString());
-        }
-        items.RemoveAll(i => gone.Contains(i.Id.ToString()));
+        var picked = SiegeLoot.Candidates(pmc, itemHelper, handbook).Take(count).ToList();
+        SiegeLoot.Remove(pmc, picked);
         return picked.Select(p => (itemHelper.GetItemName(p.Item.Template), p.Worth)).ToList();
     }
 

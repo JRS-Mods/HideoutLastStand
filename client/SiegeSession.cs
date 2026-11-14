@@ -239,6 +239,10 @@ namespace HideoutSiege
         public List<SiegeWreckedPart> Wrecked = new List<SiegeWreckedPart>();
         public double Health, Energy, Hydration;
         public int Security, Medstation, Tier, MostTaken;
+        // Empty for a lost siege; "declined" or "away" for a hideout nobody defended, and the share of its worth they took.
+        public string Kind;
+        public double Share;
+        public bool Undefended => !string.IsNullOrEmpty(Kind);
         public long When;
 
         // From before the server said: Security alone.
@@ -358,6 +362,8 @@ namespace HideoutSiege
     {
         private static SiegeStatus status;
         private static bool hidden, wasInvaded;
+        // Decline is pressed twice: the first asks if you're sure.
+        private static float declineAsked = -10f;
         private static float nextPoll, invasionAt, shownAt = -1f;
         private static GUIStyle leftText, rightText, middleText;
 
@@ -469,14 +475,16 @@ namespace HideoutSiege
             if (shownAt < 0f) shownAt = Time.realtimeSinceStartup;
             float fade = Mathf.Clamp01((Time.realtimeSinceStartup - shownAt) / .3f);
             float screenWidth = UnityEngine.Screen.width;
-            float w = Mathf.Min(660f * unit, screenWidth - 32f), h = 52f * unit, pad = 9f * unit;
+            float w = Mathf.Min(790f * unit, screenWidth - 32f), h = 52f * unit, pad = 9f * unit;
             var box = new Rect((screenWidth - w) / 2f, 40f * unit - (1f - fade) * 8f * unit, w, h);
             var later = new Rect(box.xMax - pad - 78f * unit, box.y + pad, 78f * unit, h - pad * 2f);
-            var start = new Rect(later.x - 6f * unit - 168f * unit, later.y, 168f * unit, later.height);
+            bool sure = Time.realtimeSinceStartup - declineAsked < 4f;
+            var decline = new Rect(later.x - 6f * unit - 118f * unit, later.y, 118f * unit, later.height);
+            var start = new Rect(decline.x - 6f * unit - 168f * unit, later.y, 168f * unit, later.height);
             if (Event.current.type == EventType.Repaint)
             {
                 Vector2 mouse = Event.current.mousePosition;
-                bool overStart = start.Contains(mouse), overLater = later.Contains(mouse);
+                bool overStart = start.Contains(mouse), overLater = later.Contains(mouse), overDecline = decline.Contains(mouse);
                 Panel(box, new Color(.03f, .03f, .03f, .86f * fade), new Color(1f, 1f, 1f, .1f * fade), unit);
                 SiegeUi.Fill(new Rect(box.x, box.y, 2f * unit, h), new Color(.75f, .17f, .11f, fade));
                 float dot = 7f * unit, pulse = .45f + .55f * Mathf.Abs(Mathf.Sin(Time.realtimeSinceStartup * 2.5f));
@@ -488,6 +496,24 @@ namespace HideoutSiege
                 Panel(later, overLater ? new Color(.2f, .2f, .19f, .95f * fade) : new Color(.1f, .1f, .1f, .9f * fade),
                     new Color(1f, 1f, 1f, (overLater ? .35f : .15f) * fade), unit);
                 SiegeUi.Text(later, "LATER", middleText, 13f * unit, Faded(overLater ? SiegeUi.Ink : SiegeUi.Dim, fade));
+                Panel(decline, overDecline || sure ? new Color(.2f, .2f, .19f, .95f * fade) : new Color(.1f, .1f, .1f, .9f * fade),
+                    new Color(1f, 1f, 1f, (overDecline || sure ? .35f : .15f) * fade), unit);
+                SiegeUi.Text(decline, SiegeDecline.Busy ? "..." : sure ? "LET THEM IN?" : "DECLINE", middleText, 13f * unit, Faded(overDecline || sure ? SiegeUi.Ink : SiegeUi.Dim, fade));
+                // What Decline costs, under the alert while you're deciding.
+                if (sure || overDecline)
+                    SiegeUi.Text(new Rect(box.x, box.yMax + 4f * unit, w, 20f * unit), "Nobody defends it: they take a share of what your stash, racks and mannequins are worth. Nobody's hurt and nothing's wrecked.",
+                        middleText, 12f * unit, Faded(SiegeUi.Dim, fade));
+            }
+            if (SiegeDecline.Busy) return;
+            if (GUI.Button(decline, GUIContent.none, GUIStyle.none))
+            {
+                if (!sure) declineAsked = Time.realtimeSinceStartup;
+                else
+                {
+                    declineAsked = -10f;
+                    hidden = true;
+                    SiegeDecline.Start(() => { if (status != null) status.Invaded = false; Refresh(); });
+                }
             }
             if (GUI.Button(start, GUIContent.none, GUIStyle.none) && SiegeLauncher.Launch()) hidden = true;
             if (GUI.Button(later, GUIContent.none, GUIStyle.none)) hidden = true;

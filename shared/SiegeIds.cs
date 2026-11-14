@@ -12,6 +12,9 @@ namespace HideoutSiege
         public const string RouteGear = "/hideoutsiege/gear";
         public const string RouteDoor = "/hideoutsiege/door";
         public const string RouteDefeatSeen = "/hideoutsiege/defeatseen";
+        // Turning the defence down: what they'll take, then what the game took out of the stash.
+        public const string RouteDecline = "/hideoutsiege/decline";
+        public const string RouteDeclined = "/hideoutsiege/declined";
         // A player's hideout, said by their game as they start the defence; and, for a Fika headless, whose siege it's hosting.
         public const string RouteLayout = "/hideoutsiege/layout";
         public const string RouteOwner = "/hideoutsiege/owner";

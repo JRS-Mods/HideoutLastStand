@@ -2,6 +2,13 @@
 
 What changed in each version of Tushonka: Hideout Last Stand, newest first. How everything works now is in the [README](README.md).
 
+## 1.0.0 (not released yet)
+
+### New
+
+- **Decline.** The invasion alert has a third choice: let them in. Nobody defends the hideout, so nobody's hurt and nothing's wrecked, but they take a share of what your stash, weapon racks and mannequins are worth, the most valuable things first: 20% with Security unbuilt, and a quarter less for each Security level (5% at level 3). Something worth more than their whole share is left where it is. Press it twice: the first time it asks if you're sure. **Hideout Raided** shows what they took, and there's a message in your mail.
+- **Out on a raid when they come.** If the countdown to the next invasion runs out while you're in a raid (PMC or scav), there's nobody home: when you get back they've taken the same share as a Decline. `RaidedWhileAway` in the server's `config.json` turns this off, and `UndefendedSharePercent` sets the share.
+
 ## 0.3.1 (14 November 2026)
 
 ### Fixed

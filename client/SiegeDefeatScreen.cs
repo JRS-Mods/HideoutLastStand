@@ -59,6 +59,12 @@ namespace HideoutSiege
             var stash = taken.Select(t => (t.Name ?? "?", $"{t.Worth:N0} {rub}")).ToList();
             if (stash.Count == 0) stash.Add(("Nothing worth taking", "-"));
             if (taken.Count > 1) stash.Add(("All told", $"{taken.Sum(t => t.Worth):N0} {rub}"));
+            if (defeat.Undefended)
+                return new List<(string, List<(string, string)>)>
+                {
+                    ("Taken from your stash", stash),
+                    ("Your defences", Undefended(defeat)),
+                };
             return new List<(string, List<(string, string)>)>
             {
                 ("Taken from your stash", stash),
@@ -75,6 +81,18 @@ namespace HideoutSiege
                 }),
             };
         }
+
+        // A hideout nobody defended: what Security kept safe, and that nobody was hurt.
+        private static List<(string Label, string Value)> Undefended(SiegeDefeatShown defeat) => new List<(string, string)>
+        {
+            ("How they got in", defeat.Kind == "declined" ? "You let them in" : "You were out on a raid"),
+            ("Security level", $"{defeat.Security} of 3"),
+            ("Share of its worth they took", Percent(defeat.Share)),
+            ("Hurt or wrecked", "Nothing"),
+        };
+
+        internal static string Title(SiegeDefeatShown defeat) => defeat.Undefended ? "HIDEOUT RAIDED" : "HIDEOUT OVERRUN";
+        internal static string Subtitle(SiegeDefeatShown defeat) => defeat.Kind == "declined" ? "YOU LET THEM IN" : defeat.Kind == "away" ? "WHILE YOU WERE OUT" : "WHAT THEY TOOK";
 
         // "Security: level 3 to level 2", one a row, or that nothing was.
         private static List<(string Label, string Value)> Wrecked(SiegeDefeatShown defeat)
@@ -142,8 +160,8 @@ namespace HideoutSiege
             var words = copy.GetComponentsInChildren<TMPro.TMP_Text>(true).Where(t => t != location && !InRowsOrButtons(t.transform) && !string.IsNullOrWhiteSpace(t.text))
                 .OrderByDescending(t => t.fontSize).ToList();
             Plugin.Log.LogInfo("[siege] The statistics screen's heading: " + string.Join(", ", words.Select(t => $"'{t.text}' ({t.name}, {t.fontSize:F0})")));
-            if (words.Count > 0) words[0].text = "HIDEOUT OVERRUN";
-            if (words.Count > 1) words[1].text = "WHAT THEY TOOK";
+            if (words.Count > 0) words[0].text = Title(showing);
+            if (words.Count > 1) words[1].text = Subtitle(showing);
             if (location != null) location.text = "Your hideout";
 
             // The sections, two to a column as the game lays them out.
@@ -288,8 +306,8 @@ namespace HideoutSiege
             {
                 string rub = SiegeUi.Font != null && SiegeUi.Font.HasCharacter('₽') ? "₽" : "RUB";
                 SiegeUi.Fill(new Rect(0f, 0f, sw, sh), new Color(.015f, .015f, .015f, .93f * fade));
-                SiegeUi.Text(new Rect(0f, 26f * unit, sw, 44f * unit), "HIDEOUT OVERRUN", title, 34f * unit, Faded(SiegeUi.Ink, fade));
-                SiegeUi.Text(new Rect(0f, 66f * unit, sw, 18f * unit), "WHAT THEY TOOK", middle, 11f * unit, Faded(SiegeUi.Dim, fade));
+                SiegeUi.Text(new Rect(0f, 26f * unit, sw, 44f * unit), Title(showing), title, 34f * unit, Faded(SiegeUi.Ink, fade));
+                SiegeUi.Text(new Rect(0f, 66f * unit, sw, 18f * unit), Subtitle(showing), middle, 11f * unit, Faded(SiegeUi.Dim, fade));
                 float dot = 6f * unit;
                 SiegeUi.Fill(new Rect(sw / 2f - 62f * unit, 96f * unit - dot / 2f, dot, dot), Faded(SiegeUi.Ink, fade));
                 SiegeUi.Text(new Rect(sw / 2f - 50f * unit, 86f * unit, 200f * unit, 20f * unit), "Your hideout", left, 15f * unit, Faded(SiegeUi.Ink, fade));
@@ -319,6 +337,15 @@ namespace HideoutSiege
                 if (taken.Count > 1) Row("All told", $"{taken.Sum(t => t.Worth):N0} {rub}", lost);
                 y += 16f * unit;
 
+                if (showing.Undefended)
+                {
+                    Header("Your defences");
+                    foreach (var (label, value) in Undefended(showing)) Row(label, value);
+                    y += 18f * unit;
+                    SiegeUi.Text(new Rect(x, y, w, row), "A better Security station and they take less. Defend it, and they might take nothing.", middle, 13f * unit, Faded(SiegeUi.Dim, fade));
+                }
+                else
+                {
                 Header("Wrecked in your hideout");
                 foreach (var (label, value) in Wrecked(showing)) Row(label, value, value == "-" || label == "To put it right" ? (Color?)null : lost);
                 y += 16f * unit;
@@ -340,6 +367,7 @@ namespace HideoutSiege
                     ? "A better Security station and they take less. A better Medstation and you come round less hurt."
                     : "With Security and the Medstation as good as they get, that's the least it could have cost.";
                 SiegeUi.Text(new Rect(x, y, w, row), advice, middle, 13f * unit, Faded(SiegeUi.Dim, fade));
+                }
 
                 bool overNext = nextButton.Contains(mouse), overBack = back != null && backButton.Contains(mouse);
                 SiegeUi.Text(nextButton, "NEXT", middle, 20f * unit, Faded(overNext ? Color.white : SiegeUi.Ink, fade));

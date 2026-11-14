@@ -22,6 +22,11 @@ public sealed class SiegeConfig
     // Each player's stash box in the siege: how much they can put away for afterwards.
     public int StashBoxColumns { get; set; } = 10;
     public int StashBoxRows { get; set; } = 6;
+    // A hideout nobody defends (the defence declined, or the countdown run out during a raid): the share of what the stash,
+    // racks and mannequins are worth that they take, before Security (each level keeps a quarter of it safe).
+    public double UndefendedSharePercent { get; set; } = 20;
+    // Whether an invasion that comes while you're out on a raid costs you that share.
+    public bool RaidedWhileAway { get; set; } = true;
 }
 
 public sealed class SiegeProfileState
@@ -51,6 +56,10 @@ public sealed class SiegeWrecked
 
 public sealed class SiegeDefeatReport
 {
+    // Empty for a lost siege; "declined" or "away" for a hideout nobody defended (nobody hurt, nothing wrecked).
+    public string Kind { get; set; } = "";
+    // For one nobody defended: the share of what it was all worth they took.
+    public double Share { get; set; }
     public List<SiegeTaken> Taken { get; set; } = [];
     public List<SiegeWrecked> Wrecked { get; set; } = [];
     public int Tier { get; set; }
@@ -175,6 +184,38 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
         }
     }
 
+    public double UndefendedPercent { get { lock (gate) return Config.UndefendedSharePercent; } }
+
+    public bool IsInvaded(string id)
+    {
+        lock (gate) return Now >= Get(id).NextInvasion;
+    }
+
+    /// <summary>Whether the invasion came after this raid started: while they were out, with nobody home.</summary>
+    public bool CameWhileAway(string id, long raidStarted)
+    {
+        lock (gate)
+        {
+            if (!Config.RaidedWhileAway) return false;
+            long due = Get(id).NextInvasion;
+            return due > raidStarted && Now >= due;
+        }
+    }
+
+    /// <summary>Nobody defended it: what they took is shown, as a defeat is, and the next invasion is on its way.</summary>
+    public void Undefended(string id, SiegeDefeatReport report)
+    {
+        lock (gate)
+        {
+            var s = Get(id);
+            report.When = Now;
+            s.LastDefeat = report;
+            s.Losses++;
+            s.NextInvasion = Now + NextGap();
+            Save();
+        }
+    }
+
     public void Trigger(string id)
     {
         lock (gate)
@@ -217,8 +258,14 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
 }
 
 [Injectable]
-public sealed class SiegeRouter(JsonUtil json, SiegeStore store, SiegeRackGear gear, SiegeOwners owners) : StaticRouter(json,
+public sealed class SiegeRouter(JsonUtil json, SiegeStore store, SiegeRackGear gear, SiegeOwners owners, SiegeUndefended undefended) : StaticRouter(json,
 [
+    new RouteAction<SiegeEmptyData>(SiegeIds.RouteDecline, (_, _, session, _, _) => new ValueTask<string>(JsonSerializer.Serialize(undefended.Offer(session.ToString())))),
+    new RouteAction<SiegeDeclineData>(SiegeIds.RouteDeclined, (_, data, session, _, _) =>
+    {
+        undefended.Taken(session.ToString(), data.Removed);
+        return new ValueTask<string>("{}");
+    }),
     new RouteAction<SiegeGearData>(SiegeIds.RouteGear, (_, data, session, _, _) =>
     {
         gear.Finish(new MongoId(SiegeOwners.Of(session.ToString())), data);

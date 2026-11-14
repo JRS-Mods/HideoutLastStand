@@ -6,9 +6,9 @@ What's planned for 1.0.0, against what 0.3.1 already does. `[x]` done, `[~]` par
 
 - [ ] **PIT Fireteams:** AI teammates fight in the siege.
 - [ ] **Vagabond:** works with Vagabond.
-- [~] **Turning down a defence costs you.** Now: **Later** only hides the banner until the next raid or invasion, with no cost.
-  - [ ] A **Decline** choice: they raid your stash without a fight.
-  - [ ] Miss the countdown while you're in a raid, and they take a % of your loot.
+- [x] **Turning down a defence costs you.**
+  - [x] A **Decline** choice: they raid your stash without a fight.
+  - [x] Miss the countdown while you're in a raid, and they take a % of your loot.
 
 ## 1. New defensive equipment (placed with Hideout Interiors)
 
