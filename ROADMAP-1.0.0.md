@@ -35,10 +35,10 @@ Already in: closed doors and defences get charged; attackers are steered to you 
 
 ## 3. Siege events (one or two per invasion)
 
-- [ ] **Smoke-filled bunker:** smoke builds up until the vents are fixed.
-- [~] **Electrical failure:** defences and lights go out; reset a breaker to bring them back. Now only Black Division's power cut, which can't be undone.
-- [~] **Unexpected tunnel breach:** a wall caves in somewhere unexpected. Now the tunnel is in every siege from wave 2 (with Hideout Extensions), so it's no surprise.
-- [ ] **Silent infiltration:** a small group gets in with no breach and no warning; only the sensors pick them up.
+- [x] **Smoke-filled bunker.**
+- [x] **Electrical failure:** breaker at the generator.
+- [x] **Unexpected tunnel breach:** the wall caves in with no charge or warning.
+- [x] **Silent infiltration.**
 
 ## 4. Security progression
 

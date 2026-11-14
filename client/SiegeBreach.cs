@@ -706,6 +706,18 @@ namespace HideoutSiege
                 return false;
             }
             if (!(interactive is EFT.Hideout.IHideoutAreaWrapper)) return true;
+            // Smoke: the Vents put it right.
+            if (interactive is Component vents && SiegeSmoke.Active && vents.GetComponentInParent<EFT.Hideout.HideoutArea>()?.AreaTemplate?.Type == EAreaType.Vents)
+            {
+                __result = new EFT.UI.AvailableInteractionState
+                {
+                    Actions = new List<EFT.UI.InteractionAction>
+                    {
+                        new EFT.UI.InteractionAction { Name = "Restore the ventilation", Action = () => { Net.Act("vents"); owner.Player.UpdateInteractionCast(); } },
+                    },
+                };
+                return false;
+            }
             if (interactive is Component station && station.transform.root.name != SiegeGenerator.Station)
             {
                 __result = SiegeStations.ActionsFor(station, owner);

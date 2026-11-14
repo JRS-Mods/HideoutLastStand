@@ -130,6 +130,15 @@ namespace HideoutSiege.Fika
         public void Deserialize(NetDataReader reader) { ProfileId = reader.GetString(); }
     }
 
+    /// <summary>Something another player did that only the host can carry out: restore the vents, reset the breaker.</summary>
+    public struct SiegeActionPacket : INetSerializable
+    {
+        public string Action;
+
+        public readonly void Serialize(NetDataWriter writer) { writer.Put(Action ?? ""); }
+        public void Deserialize(NetDataReader reader) { Action = reader.GetString(); }
+    }
+
     public struct SiegeGeneratorPacket : INetSerializable
     {
         // Cut: Black Division did it, and it stays off for the rest of the raid.
@@ -257,6 +266,7 @@ namespace HideoutSiege.Fika
                 // What it really is now: a switch flipped after the cut doesn't turn anything back on.
                 if (host) SendGenerator(SiegeLights.PowerOut, SiegeGenerator.Cut);
             }));
+            network.RegisterPacket<SiegeActionPacket, NetPeer>((p, from) => Safely(() => { if (host) Net.ReceivedAction(p.Action); }));
             network.RegisterPacket<SiegeSandbagPacket, NetPeer>((p, from) => Safely(() => Net.ReceivedSandbags(new Vector3(p.X, p.Y, p.Z), p.Yaw)));
             network.RegisterPacket<SiegeTurretPacket, NetPeer>((p, from) => Safely(() => { if (!host) SiegeTurret.Heard(p.From, p.Aim, p.Shots); }));
             network.RegisterPacket<SiegeAskPacket, NetPeer>((p, from) => Safely(() => Net.ReceivedAsk(p.Kind, p.Player, p.Other, p.Items)));
@@ -276,6 +286,7 @@ namespace HideoutSiege.Fika
             network.UnregisterPacket<SiegeCarryPacket>();
             network.UnregisterPacket<SiegeGunPacket>();
             network.UnregisterPacket<SiegeGeneratorPacket>();
+            network.UnregisterPacket<SiegeActionPacket>();
             Reset();
         }
 
@@ -358,6 +369,13 @@ namespace HideoutSiege.Fika
             CountdownSeconds = Mathf.Max(0f, SiegeState.CountdownUntil - Time.time),
             Info = SiegeState.EncodeShared(),
         };
+
+        public void SendAction(string action)
+        {
+            if (host) return;
+            var packet = new SiegeActionPacket { Action = action };
+            network.SendData(ref packet, DeliveryMethod.ReliableOrdered);
+        }
 
         public void SendGenerator(bool off, bool cut)
         {

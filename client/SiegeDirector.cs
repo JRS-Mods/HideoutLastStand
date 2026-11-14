@@ -205,6 +205,7 @@ namespace HideoutSiege
             SiegePush.Reset();
             SiegeTally.Reset();
             SiegeMarkers.Reset();
+            SiegeEvents.Reset();
         }
 
         internal bool IsAttacker(BotOwner bot) => attackers.Contains(bot);
@@ -244,6 +245,7 @@ namespace HideoutSiege
             endless = SiegeLauncher.Mode == SiegeLauncher.Endless;
             scheduled = waves.Length;
             if (endless) SiegeState.TotalWaves = 0;
+            SiegeEvents.Plan(waves.Length, HideoutCopy.Seed ?? 0);
             Plugin.Log.LogInfo($"[siege] Tier {tier}: {string.Join(", ", waves.Select(w => w.ToString()))}. Black Division bots: {(HaveBlackDivision() ? "mod" : "stand-ins")}.");
 
             SiegeState.Wave = 1;
@@ -352,11 +354,13 @@ namespace HideoutSiege
                     SiegeState.Announce("NEXT WAVE: " + way, 4f);
                 }
                 var comingIn = StartCoroutine(Stage(order, SiegeState.CountdownUntil, .5f));
+                if (SiegeEvents.SilentNow(i)) StartCoroutine(Silent(waves[i]));
                 while (Time.time < SiegeState.CountdownUntil && !finished)
                 {
                     if (HoldBroken()) { SiegeState.CountdownUntil = Time.time; Net.Broadcast(); }
                     if (Time.time >= nextKeptCheck) { nextKeptCheck = Time.time + .5f; KeepOutside(); }
                     if (waves[i].CutsPower && SiegeState.CountdownUntil - Time.time <= PowerCutBefore) CutThePower();
+                    if (HideoutCopy.Unlocked(SiegeUnlocks.Alarm)) Sensors();
                     yield return new WaitForSeconds(.25f);
                 }
                 StopCoroutine(comingIn);
@@ -370,6 +374,7 @@ namespace HideoutSiege
                 string title = !endless && i == waves.Length - 1 ? "FINAL WAVE" : "WAVE " + (i + 1);
                 SiegeState.Announce(who.Length > 0 && !said ? title + " - " + who : title, 4f);
                 Net.Broadcast();
+                SiegeEvents.WaveStarted(i);
                 if (second == Second.Tunnel) StartCoroutine(TunnelEntry());
                 else if (second == Second.Emergency) StartCoroutine(EmergencyEntry());
                 StartCoroutine(Release());
@@ -602,7 +607,18 @@ namespace HideoutSiege
         {
             var group = SecondGroup();
             if (group.Count == 0) yield break;
-            if (!SiegeEntries.TunnelOpen)
+            // The wall caving in: no charge, no warning, it just goes.
+            if (!SiegeEntries.TunnelOpen && SiegeEvents.CollapseThisWave)
+            {
+                Vector3 at = SiegeEntries.TunnelCharge;
+                SiegeBreach.Blast(at);
+                Net.SendDoor(true, at);
+                Broke("wall", "Wall", at);
+                SiegeMarkers.Breach(at, "THE WALL'S GIVEN WAY");
+                Plugin.Log.LogInfo("[siege] The tunnel wall caved in.");
+                yield return new WaitForSeconds(DoorClearsAfter);
+            }
+            else if (!SiegeEntries.TunnelOpen)
             {
                 SiegeState.Announce("THEY'RE COMING THROUGH A WALL", 4f);
                 Vector3 at = SiegeEntries.TunnelCharge;
@@ -992,6 +1008,18 @@ namespace HideoutSiege
             }
         }
 
+        // A few of them come in during the break, quietly: no charge, no warning, no banner. Only the alarm says so.
+        private int silentPending;
+
+        private IEnumerator Silent(WaveSpec wave)
+        {
+            yield return new WaitForSeconds(Mathf.Min(8f, Plugin.WaveDelay.Value * .3f));
+            if (finished) yield break;
+            silentPending = 2;
+            Plugin.Log.LogInfo("[siege] Two of them are slipping in during the break.");
+            for (int n = 0; n < 2; n++) { SpawnOne(Reinforcement(wave)); yield return new WaitForSeconds(1f); }
+        }
+
         // The toughest kind that's in the wave, short of a boss: Raiders for a boss who came alone.
         private static WildSpawnType Reinforcement(WaveSpec wave)
         {
@@ -1109,6 +1137,13 @@ namespace HideoutSiege
             {
                 var whole = bot.GetPlayer.ActiveHealthController?.GetBodyPartHealth(EBodyPart.Common);
                 if (whole != null) Plugin.Log.LogInfo($"[siege] {role}'s health: {whole.Value.Current:F0} of {whole.Value.Maximum:F0}.");
+            }
+            if (silentPending > 0)
+            {
+                silentPending--;
+                Tell(bot);
+                StartCoroutine(RushIn(bot));
+                return;
             }
             if (staging)
             {

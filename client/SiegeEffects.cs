@@ -261,7 +261,33 @@ namespace HideoutSiege
 
         internal static bool Built => HideoutCopy.Levels().TryGetValue(EAreaType.Generator, out int level) && level > 0;
 
-        internal static string ActionName => SiegeLights.PowerOut ? "Turn on the generator" : "Turn off the generator";
+        internal static string ActionName => Tripped ? "Reset the breaker" : SiegeLights.PowerOut ? "Turn on the generator" : "Turn off the generator";
+
+        /// <summary>A power surge tripped the breaker: it's off until someone resets it at the generator.</summary>
+        internal static bool Tripped => SiegeState.Get("tripped") == "1";
+
+        // On the host.
+        internal static void Trip()
+        {
+            if (Cut || SiegeLights.PowerOut) return;
+            SiegeState.Set("tripped", "1");
+            Set(true);
+            Net.SendGenerator(true, false);
+            SiegeState.Announce("POWER SURGE", 3f);
+            SiegeState.Notify("The breaker's tripped: reset it at the generator", 6f);
+            Net.Broadcast();
+            Plugin.Log.LogInfo("[siege] A power surge: the breaker's tripped.");
+        }
+
+        // On the host: back on.
+        internal static void ResetBreaker()
+        {
+            if (!Tripped) return;
+            SiegeState.Set("tripped", "");
+            if (!Cut) { Set(false); Net.SendGenerator(false, false); }
+            SiegeState.Announce("POWER RESTORED", 2.5f);
+            Net.Broadcast();
+        }
 
         /// <summary>Black Division cut the power: it's off for the rest of the raid, and the switch does nothing.</summary>
         internal static bool Cut { get; private set; }
@@ -269,6 +295,7 @@ namespace HideoutSiege
         internal static void Flip()
         {
             if (Cut) return;
+            if (Tripped) { Net.Act("breaker"); return; }
             bool off = !SiegeLights.PowerOut;
             Set(off);
             Net.SendGenerator(off, false);

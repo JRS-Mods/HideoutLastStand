@@ -17,6 +17,7 @@ namespace HideoutSiege
         void SendCarry(string profileId);
         void SendGun(UnityEngine.Vector3 where, UnityEngine.Vector3 aimAt);
         void SendGenerator(bool off, bool cut);
+        void SendAction(string action);
         void SendSandbags(UnityEngine.Vector3 at, float yaw);
         void SendTurret(UnityEngine.Vector3 from, UnityEngine.Vector3 aim, int shots);
         void SendAsk(int kind, string player, string other, string[] items);
@@ -197,6 +198,20 @@ namespace HideoutSiege
             try { link.SendTurret(from, aim, shots); }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] " + e.Message); }
         }
+
+        /// <summary>Something a player does that the host carries out: here if this is the host (or alone), sent to it otherwise.</summary>
+        internal static void Act(string action)
+        {
+            if (IsClient)
+            {
+                try { link.SendAction(action); }
+                catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't tell the host: " + e.Message); }
+                return;
+            }
+            ReceivedAction(action);
+        }
+
+        internal static void ReceivedAction(string action) => SiegeEvents.Do(action);
 
         internal static void SendGenerator(bool off, bool cut)
         {
