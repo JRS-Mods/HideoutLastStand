@@ -76,7 +76,8 @@ public sealed class SiegeDefeat(ItemHelper itemHelper, HandbookHelper handbook, 
         if (pmc?.Inventory?.Items is null) return;
         int security = Level(pmc, HideoutAreas.Security), medstation = Level(pmc, HideoutAreas.MedStation);
         int tier = store.LastTier(session.ToString());
-        int take = MostTaken(tier, security);
+        // Easy one fewer (never under one), Hard one more, Hardcore two more.
+        int take = Math.Max(1, MostTaken(tier, security) + store.LastDifficulty(session.ToString()) - 1);
         double health = HealthLeft(medstation);
 
         var stolen = Steal(pmc, take);

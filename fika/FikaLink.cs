@@ -24,17 +24,21 @@ namespace HideoutSiege.Fika
         public int Phase, Wave, TotalWaves, Remaining, Tier, Kills;
         public string Banner;
         public float BannerSeconds, CountdownSeconds;
+        // Everything else the HUD shows, as names and values (see SiegeState.Shared).
+        public string Info;
 
         public readonly void Serialize(NetDataWriter writer)
         {
             writer.Put(Phase); writer.Put(Wave); writer.Put(TotalWaves); writer.Put(Remaining); writer.Put(Tier); writer.Put(Kills);
             writer.Put(Banner ?? ""); writer.Put(BannerSeconds); writer.Put(CountdownSeconds);
+            writer.Put(Info ?? "");
         }
 
         public void Deserialize(NetDataReader reader)
         {
             Phase = reader.GetInt(); Wave = reader.GetInt(); TotalWaves = reader.GetInt(); Remaining = reader.GetInt(); Tier = reader.GetInt(); Kills = reader.GetInt();
             Banner = reader.GetString(); BannerSeconds = reader.GetFloat(); CountdownSeconds = reader.GetFloat();
+            Info = reader.AvailableBytes > 0 ? reader.GetString() : "";
         }
     }
 
@@ -242,7 +246,7 @@ namespace HideoutSiege.Fika
             network.RegisterPacket<SiegeHelloPacket, NetPeer>((p, from) => Safely(() => Hello(p, from)));
             network.RegisterPacket<SiegeStatePacket, NetPeer>((p, from) => Safely(() =>
             {
-                if (!host) Net.ReceivedState(p.Phase, p.Wave, p.TotalWaves, p.Remaining, p.Tier, p.Kills, p.Banner, p.BannerSeconds, p.CountdownSeconds);
+                if (!host) Net.ReceivedState(p.Phase, p.Wave, p.TotalWaves, p.Remaining, p.Tier, p.Kills, p.Banner, p.BannerSeconds, p.CountdownSeconds, p.Info);
             }));
             network.RegisterPacket<SiegeDoorPacket, NetPeer>((p, from) => Safely(() => { if (!host) Net.ReceivedDoor(p.Blast, new Vector3(p.X, p.Y, p.Z), p.Held); }));
             network.RegisterPacket<SiegeGunPacket, NetPeer>((p, from) => Safely(() => { if (!host) SiegeGun.Set(p.Where, p.AimAt); }));
@@ -352,6 +356,7 @@ namespace HideoutSiege.Fika
             Banner = SiegeState.Banner,
             BannerSeconds = Mathf.Max(0f, SiegeState.BannerUntil - Time.time),
             CountdownSeconds = Mathf.Max(0f, SiegeState.CountdownUntil - Time.time),
+            Info = SiegeState.EncodeShared(),
         };
 
         public void SendGenerator(bool off, bool cut)

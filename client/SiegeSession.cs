@@ -264,6 +264,8 @@ namespace HideoutSiege
     {
         public bool Victory;
         public int Tier, Waves, Kills;
+        // 0 Easy to 3 Hardcore: how much they take if they win.
+        public int Difficulty = 1;
     }
 
     /// <summary>The mod's conversation with its server half.</summary>
@@ -289,7 +291,7 @@ namespace HideoutSiege
 
         internal static void Report(bool victory, int tier, int waves, int kills)
         {
-            Fire(SiegeIds.RouteResult, JsonConvert.SerializeObject(new SiegeResult { Victory = victory, Tier = tier, Waves = waves, Kills = kills }));
+            Fire(SiegeIds.RouteResult, JsonConvert.SerializeObject(new SiegeResult { Victory = victory, Tier = tier, Waves = waves, Kills = kills, Difficulty = (int)SiegeModes.Current }));
         }
 
         // Before the game's own end-of-raid message, so whatever it reloads after that is already right. Only the racks of

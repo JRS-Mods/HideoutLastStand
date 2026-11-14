@@ -66,15 +66,15 @@ Already in: Security counts most towards the defence rating, picks the front doo
 
 ## 7. Smaller additions
 
-- [~] **Wave countdown toggle.** The countdown is always shown in the siege. Missing: a setting to hide it.
-- [~] **Invasion frequency presets** (casual, normal, hardcore). Now only `MinHoursBetween` / `MaxHoursBetween` in the server `config.json`.
-- [~] **Kill counter.** Kills are counted for the whole team but not shown. Missing: on the HUD, and per player.
-- [~] **Where they're breaching.** Now announcements ("THEY'RE BREACHING", "THROUGH A WALL") but not where.
+- [x] **Wave countdown toggle.**
+- [x] **Invasion frequency presets** (casual, normal, hardcore).
+- [x] **Kill counter:** on the HUD, team and yours.
+- [x] **Where they're breaching:** on-screen markers.
 - [ ] **Practice mode:** try a layout with nothing at risk.
-- [ ] **Difficulty presets:** wave count, AI strength and losses together.
-- [ ] **Random prep time:** some attacks catch you less ready. (Prep time is a fixed setting now.)
+- [x] **Difficulty presets:** wave size, AI strength and losses together.
+- [x] **Random prep time.**
 - [ ] **Repair barricades between waves** with materials you carry.
-- [ ] **Reinforcements:** now and then, extra attackers turn up mid-wave.
+- [x] **Reinforcements** mid-wave.
 - [ ] **Endless mode:** survive as long as you can, with records.
 - [ ] **Fika spectating:** dead players watch through the CCTV. Needs CCTV.
 - [ ] **Security console:** lock doors, switch cameras, run powered equipment. Needs shutters, CCTV and emergency power.

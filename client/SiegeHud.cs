@@ -137,6 +137,14 @@ namespace HideoutSiege
             if (!string.IsNullOrEmpty(under)) SiegeUi.Text(new Rect(0, y + 56f * unit, w, 16f * unit), under, label, 12f * unit, SiegeUi.Dim);
         }
 
+        // "KILLS 7 · YOURS 3", or just the total alone; nothing before the first.
+        private static string KillLine()
+        {
+            if (!Plugin.KillCounter.Value || SiegeState.Kills <= 0) return null;
+            int mine = SiegeTally.Mine();
+            return Net.IsClient || Net.IsHost ? $"KILLS {SiegeState.Kills}   ·   YOURS {mine}" : $"KILLS {SiegeState.Kills}";
+        }
+
         internal static void Draw()
         {
             if (Event.current.type != EventType.Repaint) return;
@@ -153,18 +161,23 @@ namespace HideoutSiege
                 case SiegePhase.Prep:
                     bool close = left <= 10f;
                     Color urgent = close && Time.time % .5f < .25f ? SiegeUi.Red : close ? new Color(1f, .45f, .35f, 1f) : SiegeUi.Ink;
-                    Readout(w, unit, "BREACH", SiegeUi.Clock(left), null, urgent);
+                    if (Plugin.ShowCountdown.Value) Readout(w, unit, "BREACH", SiegeUi.Clock(left), null, urgent);
+                    else Readout(w, unit, "BREACH", "GET READY", null, SiegeUi.Ink);
                     break;
                 case SiegePhase.Intermission:
-                    Readout(w, unit, $"WAVE {SiegeState.Wave}/{SiegeState.TotalWaves} IN", SiegeUi.Clock(left), null, SiegeUi.Ink);
+                    Readout(w, unit, Plugin.ShowCountdown.Value ? $"WAVE {SiegeState.Wave}/{SiegeState.TotalWaves} IN" : $"WAVE {SiegeState.Wave}/{SiegeState.TotalWaves}",
+                        Plugin.ShowCountdown.Value ? SiegeUi.Clock(left) : "COMING", KillLine(), SiegeUi.Ink);
                     break;
                 case SiegePhase.Fighting:
-                    Readout(w, unit, $"WAVE {SiegeState.Wave}/{SiegeState.TotalWaves}", SiegeState.Remaining.ToString(), "HOSTILES", SiegeUi.Ink);
+                    string under = KillLine();
+                    Readout(w, unit, $"WAVE {SiegeState.Wave}/{SiegeState.TotalWaves}", SiegeState.Remaining.ToString(), string.IsNullOrEmpty(under) ? "HOSTILES" : "HOSTILES   ·   " + under, SiegeUi.Ink);
                     break;
                 case SiegePhase.Won:
                     Readout(w, unit, "LEAVING IN", SiegeUi.Clock(left), $"{Plugin.LeaveKey.Value}  LEAVE NOW", new Color(.65f, .92f, .6f, 1f));
                     break;
             }
+
+            if (SiegeState.Phase != SiegePhase.None && SiegeState.Phase != SiegePhase.Cinematic) SiegeMarkers.Draw(w, h, unit);
 
             if (SiegeState.Banner != shownBanner)
             {

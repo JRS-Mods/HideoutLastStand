@@ -15,6 +15,8 @@ namespace HideoutSiege.Server;
 
 public sealed class SiegeConfig
 {
+    // How often: "Casual" (6 to 12 hours), "Normal" (3 to 8), "Hardcore" (1 to 3), or empty to go by the hours below.
+    public string Frequency { get; set; } = "";
     public double MinHoursBetween { get; set; } = 3;
     public double MaxHoursBetween { get; set; } = 8;
     public double HoursAfterDefeat { get; set; } = 2;
@@ -36,6 +38,8 @@ public sealed class SiegeProfileState
     public int Losses { get; set; }
     // The last siege's threat level: who came, and so how much they take if they win.
     public int LastTier { get; set; }
+    // And its difficulty: Easy takes one fewer thing, Hard one more, Hardcore two more.
+    public int LastDifficulty { get; set; } = 1;
     // The last defeat, for the screen that says what they took: kept until the game's shown it.
     public SiegeDefeatReport? LastDefeat { get; set; }
 }
@@ -80,6 +84,8 @@ public record SiegeResultData : IRequestData
     public int Tier { get; init; }
     public int Waves { get; init; }
     public int Kills { get; init; }
+    // 0 Easy, 1 Normal, 2 Hard, 3 Hardcore (an older game doesn't say: Normal).
+    public int Difficulty { get; init; } = 1;
 }
 
 public record SiegeEmptyData : IRequestData;
@@ -152,7 +158,22 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
         catch (Exception e) { logger.Warning("Hideout Last Stand: couldn't save state.json: " + e.Message); }
     }
 
-    private long NextGap() => (long)(random.GetDouble(Config.MinHoursBetween, Config.MaxHoursBetween) * 3600);
+    private (double Min, double Max) Hours()
+    {
+        switch (Config.Frequency?.Trim().ToLowerInvariant())
+        {
+            case "casual": return (6, 12);
+            case "normal": return (3, 8);
+            case "hardcore": return (1, 3);
+            default: return (Math.Max(0, Config.MinHoursBetween), Math.Max(Config.MinHoursBetween, Config.MaxHoursBetween));
+        }
+    }
+
+    private long NextGap()
+    {
+        var (min, max) = Hours();
+        return (long)(random.GetDouble(min, max) * 3600);
+    }
 
     public object Status(string id)
     {
@@ -231,6 +252,7 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
         {
             var s = Get(session.ToString());
             s.LastTier = result.Tier;
+            s.LastDifficulty = Math.Clamp(result.Difficulty, 0, 3);
             if (result.Victory)
             {
                 s.Wins++;
@@ -244,6 +266,12 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
             Save();
         }
         logger.Info($"Hideout Last Stand: {(result.Victory ? "defended" : "lost")} at tier {result.Tier}, wave {result.Waves}, {result.Kills} kills.");
+    }
+
+    /// <summary>The difficulty of this profile's last siege: 0 Easy to 3 Hardcore.</summary>
+    public int LastDifficulty(string id)
+    {
+        lock (gate) return Get(id).LastDifficulty;
     }
 
     /// <summary>The threat level of this profile's last siege (2 if it's not known).</summary>

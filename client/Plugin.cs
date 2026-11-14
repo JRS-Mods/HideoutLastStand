@@ -27,6 +27,8 @@ namespace HideoutSiege
         internal static ConfigEntry<int> MaxAlive, MorePerPlayer;
         internal static ConfigEntry<KeyCode> LeaveKey, AllowKey, DeclineKey;
         internal static ConfigEntry<bool> TriggerNow;
+        internal static ConfigEntry<bool> ShowCountdown, KillCounter, BreachMarkers, VaryPrep, Reinforcements;
+        internal static ConfigEntry<SiegeDifficulty> Difficulty;
         private void Awake()
         {
             Instance = this;
@@ -41,6 +43,12 @@ namespace HideoutSiege
             MorePerPlayer = Config.Bind("Siege", "Bigger waves per extra player (%)", 50, new ConfigDescription("In co-op, each wave is this much bigger for every player after the first: at 50, four of you face waves two and a half times the size, and one more attacker at a time for each extra player (up to 10). 0 turns it off. The host's setting counts.", new AcceptableValueRange<int>(0, 200)));
             LastWaveShares.Bind(Config);
             LootTime = Config.Bind("Siege", "Seconds to loot after winning", 60f, new ConfigDescription("You leave as survived when this runs out. What you've put in your stash, or in bags from your racks, is kept.", new AcceptableValueRange<float>(10f, 900f)));
+            Difficulty = Config.Bind("Siege", "Difficulty", SiegeDifficulty.Normal, "Easy: smaller waves of steadier shots, and they take a little less if they win. Hard: bigger waves of better shots, and they take more. Hardcore: bigger still, their best, and more taken again. The host's setting counts.");
+            VaryPrep = Config.Bind("Siege", "Preparation time varies", true, "Some invasions catch you less ready: the time to prepare is anywhere from half the setting to all of it (never under 15 seconds).");
+            Reinforcements = Config.Bind("Siege", "Reinforcements", true, "From the second wave, now and then more of them turn up once a wave's half down.");
+            ShowCountdown = Config.Bind("HUD", "Wave countdown", true, "Show how long until the door blows and until the next wave. Off, you only see that one's coming.");
+            KillCounter = Config.Bind("HUD", "Kill counter", true, "Show how many they've lost, and how many of those were yours.");
+            BreachMarkers = Config.Bind("HUD", "Breach markers", true, "Mark on screen where they're getting in, for a few seconds: the place, and how far it is.");
             LeaveKey = Config.Bind("Siege", "Leave key", KeyCode.F10, "Leave right away after winning.");
             AllowKey = Config.Bind("Siege", "Allow key", KeyCode.F7, "In co-op, when another player asks to take your gear from the racks or a mannequin: yes.");
             DeclineKey = Config.Bind("Siege", "Decline key", KeyCode.F8, "In co-op, when another player asks to take your gear from the racks or a mannequin: no.");

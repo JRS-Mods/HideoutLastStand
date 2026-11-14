@@ -8,6 +8,13 @@ What changed in each version of Tushonka: Hideout Last Stand, newest first. How 
 
 - **Decline.** The invasion alert has a third choice: let them in. Nobody defends the hideout, so nobody's hurt and nothing's wrecked, but they take a share of what your stash, weapon racks and mannequins are worth, the most valuable things first: 20% with Security unbuilt, and a quarter less for each Security level (5% at level 3). Something worth more than their whole share is left where it is. Press it twice: the first time it asks if you're sure. **Hideout Raided** shows what they took, and there's a message in your mail.
 - **Out on a raid when they come.** If the countdown to the next invasion runs out while you're in a raid (PMC or scav), there's nobody home: when you get back they've taken the same share as a Decline. `RaidedWhileAway` in the server's `config.json` turns this off, and `UndefendedSharePercent` sets the share.
+- **Difficulty.** F12, **Difficulty**: Easy, Normal, Hard or Hardcore. Easy's waves are 30% smaller and steadier shots, and they take one thing fewer if they win; Hard's are 30% bigger and better shots, and they take one more; Hardcore's are 60% bigger, their best, and they take two more. Bosses and their guards are as they always are. The host's setting counts.
+- **How often they come, as presets.** `Frequency` in the server's `config.json`: `Casual` (6 to 12 hours), `Normal` (3 to 8) or `Hardcore` (1 to 3). Left empty, it goes by `MinHoursBetween` and `MaxHoursBetween` as before.
+- **The time to prepare varies.** Some invasions catch you less ready: anywhere from half of **Seconds to prepare** to all of it, never under 15 seconds. **Preparation time varies** in F12 turns it off.
+- **Reinforcements.** From the second wave, now and then more of them turn up once a wave's half down: a quarter of it again, of the toughest kind in it, by the front door. "REINFORCEMENTS" says so. **Reinforcements** in F12 turns them off.
+- **Kill counter.** Under the wave counter: how many they've lost, and in co-op how many of those were yours.
+- **Breach markers.** Where they're getting in (the front door, the wall, the Emergency Wall, a door or one of your defences they're blowing, reinforcements) is marked on screen for 10 seconds with how far it is, or at the edge of the screen pointing to it.
+- **Hide the wave countdown.** F12, HUD, **Wave countdown** off: you see a wave's coming, not when.
 
 ## 0.3.1 (14 November 2026)
 

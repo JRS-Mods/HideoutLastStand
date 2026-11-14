@@ -56,8 +56,9 @@ namespace HideoutSiege
         }
 
         // The rest of a co-op raid follows along with what the host's director says.
-        internal static void ReceivedState(int phase, int wave, int total, int remaining, int tier, int kills, string banner, float bannerSeconds, float countdownSeconds)
+        internal static void ReceivedState(int phase, int wave, int total, int remaining, int tier, int kills, string banner, float bannerSeconds, float countdownSeconds, string info = "")
         {
+            SiegeState.DecodeShared(info);
             var previous = SiegeState.Phase;
             var now = (SiegePhase)phase;
             SiegeState.Phase = now;

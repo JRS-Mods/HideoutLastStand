@@ -22,8 +22,36 @@ namespace HideoutSiege
         internal static string Banner = "", Notice = "";
         internal static float BannerUntil, CountdownUntil, NoticeUntil;
 
+        /// <summary>
+        /// Everything else the HUD shows that the host works out, by name: kills by player, where they're breaching, the
+        /// siege's events and objectives. Carried to the other players with the rest. Times in it are seconds from now.
+        /// </summary>
+        internal static readonly Dictionary<string, string> Shared = new Dictionary<string, string>();
+
+        internal static string Get(string key) => Shared.TryGetValue(key, out var v) ? v : "";
+
+        internal static void Set(string key, string value)
+        {
+            if (string.IsNullOrEmpty(value)) Shared.Remove(key);
+            else Shared[key] = value;
+        }
+
+        internal static string EncodeShared() => string.Join("\n", Shared.Select(p => p.Key + "=" + p.Value.Replace("\n", " ")));
+
+        internal static void DecodeShared(string info)
+        {
+            Shared.Clear();
+            if (string.IsNullOrEmpty(info)) return;
+            foreach (string line in info.Split('\n'))
+            {
+                int at = line.IndexOf('=');
+                if (at > 0) Shared[line.Substring(0, at)] = line.Substring(at + 1);
+            }
+        }
+
         internal static void Reset()
         {
+            Shared.Clear();
             Phase = SiegePhase.None;
             Wave = TotalWaves = Remaining = Tier = Kills = 0;
             Banner = Notice = "";
@@ -175,6 +203,8 @@ namespace HideoutSiege
             Instance = this;
             SiegeState.Reset();
             SiegePush.Reset();
+            SiegeTally.Reset();
+            SiegeMarkers.Reset();
         }
 
         internal bool IsAttacker(BotOwner bot) => attackers.Contains(bot);
@@ -197,7 +227,8 @@ namespace HideoutSiege
 
             int tier = DefenceRating.Tier(DefenceRating.Percent(HideoutCopy.Levels()));
             SiegeState.Tier = tier;
-            waves = DefenceRating.Waves(tier, HideoutCopy.Seed);
+            waves = SiegeModes.Scale(DefenceRating.Waves(tier, HideoutCopy.Seed));
+            SiegeModes.Share();
             // Counted now, with everyone in: on the loading screen nobody knows yet who's joining.
             int defenders = Defenders().Count();
             float more = MoreFor(defenders);
@@ -241,7 +272,9 @@ namespace HideoutSiege
             }
             BackToWaiting();
 
-            SiegeState.CountdownUntil = Time.time + Plugin.PrepTime.Value;
+            float prep = SiegeModes.PrepTime(HideoutCopy.Seed ?? 0);
+            SiegeState.CountdownUntil = Time.time + prep;
+            Plugin.Log.LogInfo($"[siege] {prep:F0} s to prepare, at {SiegeModes.Current}.");
             SiegeBreach.UpdateDoorBlocks();
             SetPhase(SiegePhase.Prep);
             // An upgraded front door holds against a charge for each upgrade: another goes on, and the countdown starts again.
@@ -276,6 +309,7 @@ namespace HideoutSiege
             if (finished) yield break;
 
             SiegeBreach.Blow();
+            SiegeMarkers.Breach(SiegeBreach.FrontCharge, "FRONT DOOR");
             if (gateCharged)
             {
                 SiegeBreach.Blast(SiegeEntries.GateCharge);
@@ -287,7 +321,7 @@ namespace HideoutSiege
             SiegeSounds.Play("wave");
             StartCoroutine(Release());
             bool firstWaveOver = false;
-            StartCoroutine(Tracked(RunWave(firstOrder), () => firstWaveOver = true));
+            StartCoroutine(Tracked(RunWave(firstOrder, 0), () => firstWaveOver = true));
             yield return new WaitUntil(() => firstWaveOver || finished);
             if (finished) yield break;
 
@@ -322,7 +356,7 @@ namespace HideoutSiege
                 if (second == Second.Tunnel) StartCoroutine(TunnelEntry());
                 else if (second == Second.Emergency) StartCoroutine(EmergencyEntry());
                 StartCoroutine(Release());
-                yield return RunWave(order);
+                yield return RunWave(order, i);
                 if (finished) yield break;
             }
             Victory();
@@ -413,7 +447,8 @@ namespace HideoutSiege
 
         private static BotDifficulty DifficultyFor(WildSpawnType role, int tier)
         {
-            return (role == WildSpawnType.assault && tier < 3) || BossOrGuard(role) ? BotDifficulty.normal : BotDifficulty.hard;
+            var usual = (role == WildSpawnType.assault && tier < 3) || BossOrGuard(role) ? BotDifficulty.normal : BotDifficulty.hard;
+            return SiegeModes.Shots(usual, BossOrGuard(role));
         }
 
         // Everyone this hideout's siege will send, for loading up front.
@@ -422,12 +457,27 @@ namespace HideoutSiege
             UnarmedAhead.Clear();
             int tier = DefenceRating.Tier(DefenceRating.Percent(HideoutCopy.Levels()));
             var counts = new Dictionary<WildSpawnType, int>();
-            foreach (var wave in DefenceRating.Waves(tier, HideoutCopy.Seed))
+            foreach (var wave in SiegeModes.Scale(DefenceRating.Waves(tier, HideoutCopy.Seed)))
                 foreach (var role in OrderFor(wave))
                 {
                     counts.TryGetValue(role, out int count);
                     counts[role] = count + 1;
                 }
+            // Reinforcements might come in any wave after the first: room for them too, so they don't load mid-fight.
+            if (Plugin.Reinforcements.Value)
+            {
+                var all = SiegeModes.Scale(DefenceRating.Waves(tier, HideoutCopy.Seed));
+                for (int i = 1; i < all.Length; i++)
+                {
+                    int most = Mathf.Max(1, Mathf.RoundToInt(all[i].Total * .25f));
+                    var rungs = all[i].Parts.Where(p => p.Count > 0).Select(p => p.Rung).ToList();
+                    foreach (var role in rungs.Count == 0 ? new[] { WildSpawnType.pmcBot } : new[] { RoleOn(rungs.Max(), 0), RoleOn(rungs.Max(), 1) }.Distinct())
+                    {
+                        counts.TryGetValue(role, out int count);
+                        counts[role] = count + most;
+                    }
+                }
+            }
             return counts.Select(pair => new CountTypeBotWave(pair.Value, pair.Key, DifficultyFor(pair.Key, tier))).ToList();
         }
 
@@ -471,8 +521,8 @@ namespace HideoutSiege
             if (!SiegeEntries.TunnelOpen)
             {
                 SiegeState.Announce("THEY'RE COMING THROUGH A WALL", 4f);
-                Net.Broadcast();
                 Vector3 at = SiegeEntries.TunnelCharge;
+                SiegeMarkers.Breach(at, "THROUGH THE WALL");
                 float planted = Time.time;
                 var charge = SiegeCharge.OnItsOwn(at).PutOn(at, SiegeEntries.TunnelOut, () => planted + InnerFuse - Time.time, false);
                 yield return new WaitForSeconds(InnerFuse);
@@ -568,7 +618,7 @@ namespace HideoutSiege
             {
                 breachInProgress = true;
                 SiegeState.Announce("THEY'RE AT THE EMERGENCY WALL", 4f);
-                Net.Broadcast();
+                SiegeMarkers.Breach(emergencyCentre, "EMERGENCY WALL");
                 Vector3 at = SiegeBreach.ChargeSpot(emergencyCentre, PointOn(emergencySide));
                 PlantAt(at);
                 yield return new WaitForSeconds(InnerFuse);
@@ -817,11 +867,25 @@ namespace HideoutSiege
             Net.Broadcast();
         }
 
-        private IEnumerator RunWave(List<WildSpawnType> order)
+        private IEnumerator RunWave(List<WildSpawnType> order, int index)
         {
             int queued = order.Count;
+            // Staged in the break, some of the wave are already in: the wave's whole size is those and the rest.
+            int size = queued + Waiting.Count;
+            int reinforcing = SiegeModes.Reinforcing(index, size);
             while (!finished)
             {
+                // Half of them down: the reinforcements turn up, by the front door, of the toughest kind in the wave.
+                if (reinforcing > 0 && SiegeState.Remaining > 0 && SiegeState.Remaining <= size / 2)
+                {
+                    var role = Reinforcement(waves[index]);
+                    for (int r = 0; r < reinforcing; r++) order.Insert(0, role);
+                    queued += reinforcing;
+                    Plugin.Log.LogInfo($"[siege] Reinforcements: {reinforcing} {role} for wave {index + 1}.");
+                    reinforcing = 0;
+                    SiegeState.Announce("REINFORCEMENTS", 3f);
+                    SiegeMarkers.Breach(SiegeBreach.Doorway, "REINFORCEMENTS");
+                }
                 attackers.RemoveAll(b => b == null || b.IsDead);
                 arriving.RemoveAll(sent => Time.time - sent > 45f);
                 int alive = attackers.Count + spawning + arriving.Count;
@@ -839,6 +903,14 @@ namespace HideoutSiege
                 if (!Defenders().Any()) { Defeat(); yield break; }
                 yield return new WaitForSeconds(.5f);
             }
+        }
+
+        // The toughest kind that's in the wave, short of a boss: Raiders for a boss who came alone.
+        private static WildSpawnType Reinforcement(WaveSpec wave)
+        {
+            var rungs = wave.Parts.Where(p => p.Count > 0).Select(p => p.Rung).ToList();
+            if (rungs.Count == 0) return WildSpawnType.pmcBot;
+            return RoleOn(rungs.Max(), UnityEngine.Random.Range(0, 2));
         }
 
         private readonly HashSet<WildSpawnType> unarmed = new HashSet<WildSpawnType>(UnarmedAhead);
@@ -944,6 +1016,7 @@ namespace HideoutSiege
             }
             attackers.Add(bot);
             bot.GetPlayer.OnPlayerDeadOrUnspawn += _ => { SiegeState.Kills++; };
+            bot.GetPlayer.OnPlayerDead += (_, killer, __, ___) => SiegeTally.Killed(killer);
             Plugin.Log.LogInfo($"[siege] {bot.Profile.Info.Settings.Role} in at {bot.Position}. Alive: {attackers.Count}");
             if (role.ToString().StartsWith("boss", StringComparison.OrdinalIgnoreCase))
             {
@@ -1295,7 +1368,7 @@ namespace HideoutSiege
             if (SawYou(bot)) { JobOff(bot); yield break; }
             // Only now, with him at it and kneeling.
             SiegeState.Announce("THEY'RE BREACHING YOUR DEFENCES", 3f);
-            Net.Broadcast();
+            SiegeMarkers.Breach(at, SiegeDecor.Kind(wall).ToUpperInvariant());
             Kneel(bot);
             float setBy = Time.time + .3f + PlantSeconds;
             while (Time.time < setBy && Setting(bot) && !SawYou(bot)) yield return null;
@@ -1370,7 +1443,7 @@ namespace HideoutSiege
             if (SawYou(bot)) { JobOff(bot); yield break; }
             // Only now, with him at the door and kneeling.
             SiegeState.Announce("THEY'RE BREACHING", 3f);
-            Net.Broadcast();
+            SiegeMarkers.Breach(at, "DOOR");
             Kneel(bot);
             // Setting it takes a moment, and he can be stopped meanwhile: it's only on the door, fuse lit, once he's done.
             float setBy = Time.time + .3f + PlantSeconds;
