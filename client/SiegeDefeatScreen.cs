@@ -54,6 +54,14 @@ namespace HideoutSiege
         // The sections, as the game's statistics screen has them: a caption, then a label and a value a row.
         private static List<(string Caption, List<(string Label, string Value)> Rows)> Sections(SiegeDefeatShown defeat)
         {
+            var sections = Own(defeat);
+            if (defeat.Extra != null && !defeat.Report) sections.AddRange(defeat.Extra);
+            return sections;
+        }
+
+        private static List<(string Caption, List<(string Label, string Value)> Rows)> Own(SiegeDefeatShown defeat)
+        {
+            if (defeat.Report) return defeat.Extra ?? new List<(string, List<(string, string)>)>();
             string rub = SiegeUi.Font == null || SiegeUi.Font.HasCharacter('\u20bd') ? "\u20bd" : "RUB";
             var taken = defeat.Taken ?? new List<SiegeTakenItem>();
             var stash = taken.Select(t => (t.Name ?? "?", $"{t.Worth:N0} {rub}")).ToList();
@@ -91,8 +99,8 @@ namespace HideoutSiege
             ("Hurt or wrecked", "Nothing"),
         };
 
-        internal static string Title(SiegeDefeatShown defeat) => defeat.Undefended ? "HIDEOUT RAIDED" : "HIDEOUT OVERRUN";
-        internal static string Subtitle(SiegeDefeatShown defeat) => defeat.Kind == "declined" ? "YOU LET THEM IN" : defeat.Kind == "away" ? "WHILE YOU WERE OUT" : "WHAT THEY TOOK";
+        internal static string Title(SiegeDefeatShown defeat) => defeat.Report ? "AFTER-ACTION REPORT" : defeat.Undefended ? "HIDEOUT RAIDED" : "HIDEOUT OVERRUN";
+        internal static string Subtitle(SiegeDefeatShown defeat) => defeat.Report ? "HOW IT WENT" : defeat.Kind == "declined" ? "YOU LET THEM IN" : defeat.Kind == "away" ? "WHILE YOU WERE OUT" : "WHAT THEY TOOK";
 
         // "Security: level 3 to level 2", one a row, or that nothing was.
         private static List<(string Label, string Value)> Wrecked(SiegeDefeatShown defeat)
@@ -261,7 +269,7 @@ namespace HideoutSiege
             if (done)
             {
                 handled.Add(defeat.When);
-                SiegeBackend.DefeatSeen();
+                if (!defeat.Report) SiegeBackend.DefeatSeen();
                 next?.Invoke();
             }
             else back?.Invoke();
@@ -329,6 +337,16 @@ namespace HideoutSiege
                     y += row;
                 }
 
+                if (showing.Report)
+                {
+                    foreach (var (caption, rows) in showing.Extra ?? new List<(string, List<(string, string)>)>())
+                    {
+                        Header(caption);
+                        foreach (var (label, value) in rows) Row(label, value);
+                        y += 16f * unit;
+                    }
+                    goto buttons;
+                }
                 var taken = showing.Taken ?? new List<SiegeTakenItem>();
                 var lost = new Color(1f, .5f, .4f, 1f);
                 Header("Taken from your stash");
@@ -369,6 +387,13 @@ namespace HideoutSiege
                 SiegeUi.Text(new Rect(x, y, w, row), advice, middle, 13f * unit, Faded(SiegeUi.Dim, fade));
                 }
 
+                // A defeat's report, in a line: the rest is on the game's own screen when there's room for it.
+                if (showing.Extra != null)
+                {
+                    var combat = showing.Extra.Find(e => e.Caption == "Combat").Rows;
+                    if (combat != null) SiegeUi.Text(new Rect(x, y + row, w, row), string.Join("   ·   ", combat.ConvertAll(r => r.Label + " " + r.Value)), middle, 12f * unit, Faded(SiegeUi.Dim, fade));
+                }
+                buttons:
                 bool overNext = nextButton.Contains(mouse), overBack = back != null && backButton.Contains(mouse);
                 SiegeUi.Text(nextButton, "NEXT", middle, 20f * unit, Faded(overNext ? Color.white : SiegeUi.Ink, fade));
                 if (back != null) SiegeUi.Text(backButton, "BACK", middle, 16f * unit, Faded(overBack ? Color.white : SiegeUi.Dim, fade));
@@ -401,6 +426,14 @@ namespace HideoutSiege
                 defeat = string.IsNullOrEmpty(json) ? null : JsonConvert.DeserializeObject<SiegeStatus>(json)?.Defeat;
             }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't ask whether a siege was lost: " + e.Message); }
+            // After a siege, how it went: with a defeat, on its screen; otherwise a screen of its own.
+            var report = SiegeAfterAction.Pending;
+            if (report != null)
+            {
+                SiegeAfterAction.Pending = null;
+                if (!SiegeDefeatScreen.Handled(defeat)) defeat.Extra = report.Extra;
+                else defeat = report;
+            }
             if (SiegeDefeatScreen.Handled(defeat)) return true;
             SiegeDefeatScreen.Show(defeat, () =>
             {

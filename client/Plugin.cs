@@ -99,6 +99,7 @@ namespace HideoutSiege
                 else SiegeExit.Leave(ExitStatus.Survived);
             }
             SiegeAsk.Update();
+            SiegeAfterAction.Update();
         }
 
         private void OnGUI()

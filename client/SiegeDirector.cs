@@ -373,6 +373,8 @@ namespace HideoutSiege
         }
 
         private bool endless;
+        // For the after-action report.
+        private int defencesLost, doorsBlown;
         private int scheduled;
 
         // Past the siege's own waves: its last mixed wave again, a fifth bigger each time, and every fourth its last wave
@@ -1429,6 +1431,7 @@ namespace HideoutSiege
             {
                 SiegeBreach.Blast(at);
                 Net.SendDoor(true, at);
+                SiegeState.Set("defencesLost", (++defencesLost).ToString());
             }
             EndBreach(bot);
         }
@@ -1501,6 +1504,7 @@ namespace HideoutSiege
             SiegeBreach.Blast(at);
             Net.SendDoor(true, at);
             Plugin.Log.LogInfo($"[siege] {door.name} at {centre:F1} is blown.");
+            SiegeState.Set("doorsBlown", (++doorsBlown).ToString());
             EndBreach(bot);
         }
 

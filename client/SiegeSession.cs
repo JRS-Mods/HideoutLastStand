@@ -242,7 +242,10 @@ namespace HideoutSiege
         // Empty for a lost siege; "declined" or "away" for a hideout nobody defended, and the share of its worth they took.
         public string Kind;
         public double Share;
-        public bool Undefended => !string.IsNullOrEmpty(Kind);
+        public bool Undefended => Kind == "declined" || Kind == "away";
+        // How the siege went for you (the after-action report): a screen of its own after a win, added to a defeat's.
+        public bool Report => Kind == "report";
+        [JsonIgnore] public List<(string Caption, List<(string Label, string Value)> Rows)> Extra;
         public long When;
 
         // From before the server said: Security alone.
@@ -450,7 +453,16 @@ namespace HideoutSiege
             if (status.Defeat != null && !SiegeDefeatScreen.Handled(status.Defeat) && OnMainMenu && SiegeLauncher.MenuReady)
             {
                 var shown = status;
+                if (SiegeAfterAction.Pending != null) { status.Defeat.Extra = SiegeAfterAction.Pending.Extra; SiegeAfterAction.Pending = null; }
                 SiegeDefeatScreen.Show(status.Defeat, () => shown.Defeat = null, null);
+                return;
+            }
+            // How the siege went, if the end-of-raid screens were skipped.
+            if (SiegeAfterAction.Pending != null && OnMainMenu && SiegeLauncher.MenuReady)
+            {
+                var report = SiegeAfterAction.Pending;
+                SiegeAfterAction.Pending = null;
+                SiegeDefeatScreen.Show(report, null, null);
                 return;
             }
             // Not while the menu's still loading after a raid: Start the Defense then would leave it blank.
