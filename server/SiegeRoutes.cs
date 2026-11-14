@@ -217,13 +217,13 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
     }
 
     /// <summary>Whether the invasion came after this raid started: while they were out, with nobody home.</summary>
-    public bool CameWhileAway(string id, long raidStarted)
+    public bool CameWhileAway(string id, long raidStarted, bool evenIfAlreadyIn = false)
     {
         lock (gate)
         {
             if (!Config.RaidedWhileAway) return false;
             long due = Get(id).NextInvasion;
-            return due > raidStarted && Now >= due;
+            return (evenIfAlreadyIn || due > raidStarted) && Now >= due;
         }
     }
 

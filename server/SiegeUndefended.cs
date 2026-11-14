@@ -97,6 +97,7 @@ public sealed class SiegeUndefended(ItemHelper itemHelper, HandbookHelper handbo
     private const int MostThings = 15;
 
     private static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    private static readonly bool Vagabond = AccessTools.TypeByName("Vagabond.Server.VagabondLoader") != null;
 
     public Task OnLoadAsync(CancellationToken cancellationToken)
     {
@@ -132,7 +133,8 @@ public sealed class SiegeUndefended(ItemHelper itemHelper, HandbookHelper handbo
         if (!raidStarted.TryRemove(id, out long started) || SiegeOwners.IsHeadless(id) || pmc is null) return;
         try
         {
-            if (!store.CameWhileAway(id, started)) return;
+            // With Vagabond you can only defend from home, so a raid while they're in is one you left it to them.
+            if (!store.CameWhileAway(id, started, Vagabond)) return;
             var taken = Pick(pmc);
             SiegeLoot.Remove(pmc, taken);
             Settle(session, pmc, taken, SiegeKinds.Away);

@@ -27,6 +27,19 @@ public sealed class SiegeCompat(ISptLogger<SiegeCompat> logger) : IOnLoad
         Patch(harmony, "loot mods", typeof(LocationLootGenerator), nameof(LocationLootGenerator.GenerateLocationLoot), nameof(NoLootForSiege), Priority.First);
         // APBS picks bots' weapons by map and throws "Map 'Suburbs' not found", so no bot spawned and the siege stood empty.
         Patch(harmony, "APBS's map weights", AccessTools.TypeByName("ProgressiveBotSystem.Models.MapRangeWeights"), "get_Item", nameof(ApbsMap));
+        // Vagabond: you're somewhere on the map, and every raid moves you. The siege is in your hideout, so it mustn't:
+        // it isn't one of Vagabond's maps, and ending a raid there left you on a map called "Nil" with nowhere to go.
+        // It also shuts every location but the one you're on, the siege's among them.
+        Patch(harmony, "Vagabond's raid start", AccessTools.TypeByName("Vagabond.Server.Patches.RaidJoinPatch"), "HandleRaidEntry", nameof(VagabondEntry));
+        Patch(harmony, "Vagabond's raid end", AccessTools.TypeByName("Vagabond.Server.Patches.RaidEndPatch"), "HandleRaidEnd", nameof(VagabondEnd));
+        Patch(harmony, "Vagabond's found-in-raid items", AccessTools.TypeByName("Vagabond.Server.Patches.RaidEndPatch"), "HandleFirItems", nameof(VagabondFir));
+        var locations = AccessTools.TypeByName("Vagabond.Server.Patches.ChooseRaidLocationsPatch");
+        var rewrite = locations is null ? null : AccessTools.Method(locations, "RewriteResponse");
+        if (rewrite != null)
+        {
+            try { harmony.Patch(rewrite, postfix: new HarmonyMethod(typeof(SiegeCompat), nameof(VagabondLocations))); logger.Info("Hideout Last Stand: Vagabond found: the siege is kept out of its travels."); }
+            catch (Exception e) { logger.Warning("Hideout Last Stand: couldn't keep the siege open with Vagabond: " + e.Message); }
+        }
         return Task.CompletedTask;
     }
 
@@ -54,5 +67,36 @@ public sealed class SiegeCompat(ISptLogger<SiegeCompat> logger) : IOnLoad
     private static void ApbsMap(ref string __0)
     {
         if (IsSiege(__0)) __0 = StandIn;
+    }
+
+    // Players whose siege is ending, so Vagabond's found-in-raid pass after it is skipped too.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> siegeEnding = new();
+
+    private static bool VagabondEntry(object request)
+    {
+        string? location = Traverse.Create(request).Property("Location").GetValue<string>();
+        return !IsSiege(location);
+    }
+
+    private static bool VagabondEnd(SPTarkov.Server.Core.Models.Common.MongoId sessionId, string locationName)
+    {
+        if (!IsSiege(locationName)) return true;
+        siegeEnding[sessionId.ToString()] = true;
+        return false;
+    }
+
+    private static bool VagabondFir(SPTarkov.Server.Core.Models.Common.MongoId sessionId) => !siegeEnding.TryRemove(sessionId.ToString(), out _);
+
+    // Vagabond shuts every location but your map's: the siege's stays open, as it's in your hideout, not on a map.
+    private static void VagabondLocations(object response)
+    {
+        try
+        {
+            if (Traverse.Create(response).Property("Locations").GetValue() is not System.Collections.IDictionary all) return;
+            foreach (System.Collections.DictionaryEntry entry in all)
+                if (entry.Value is SPTarkov.Server.Core.Models.Eft.Common.LocationBase location && IsSiege(location.Id))
+                    location.Enabled = true;
+        }
+        catch (Exception) { }
     }
 }

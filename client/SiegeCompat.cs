@@ -12,6 +12,33 @@ namespace HideoutSiege
     {
         private static bool applied;
 
+        private static PropertyInfo vagabondState;
+        private static bool vagabondLooked;
+
+        /// <summary>
+        /// Vagabond, with its hideout limit on: you're out on the map and can only get into your hideout from its extract.
+        /// You can't defend it from out there, only let them in (or be robbed while you're out).
+        /// </summary>
+        internal static bool AwayFromHideout
+        {
+            get
+            {
+                if (!vagabondLooked)
+                {
+                    vagabondLooked = true;
+                    vagabondState = AccessTools.TypeByName("Vagabond.Client.Vagabond")?.GetProperty("State", BindingFlags.Public | BindingFlags.Static);
+                    if (vagabondState != null) Plugin.Log.LogInfo("[siege] Vagabond found: you can only defend your hideout when you're at it.");
+                }
+                if (vagabondState == null) return false;
+                try
+                {
+                    var state = vagabondState.GetValue(null);
+                    return state != null && Traverse.Create(state).Property("LimitHideoutAccess").GetValue<bool>() && !Traverse.Create(state).Property("HideoutAccessible").GetValue<bool>();
+                }
+                catch (Exception) { return false; }
+            }
+        }
+
         internal static void Apply()
         {
             if (applied) return;

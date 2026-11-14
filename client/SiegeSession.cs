@@ -503,10 +503,12 @@ namespace HideoutSiege
             bool sure = Time.realtimeSinceStartup - declineAsked < 4f;
             var decline = new Rect(later.x - 6f * unit - 118f * unit, later.y, 118f * unit, later.height);
             var start = new Rect(decline.x - 6f * unit - 168f * unit, later.y, 168f * unit, later.height);
+            // Vagabond: out on the map, you can't get home to defend it.
+            bool away = SiegeCompat.AwayFromHideout;
             if (Event.current.type == EventType.Repaint)
             {
                 Vector2 mouse = Event.current.mousePosition;
-                bool overStart = start.Contains(mouse), overLater = later.Contains(mouse), overDecline = decline.Contains(mouse);
+                bool overStart = !away && start.Contains(mouse), overLater = later.Contains(mouse), overDecline = decline.Contains(mouse);
                 Panel(box, new Color(.03f, .03f, .03f, .86f * fade), new Color(1f, 1f, 1f, .1f * fade), unit);
                 SiegeUi.Fill(new Rect(box.x, box.y, 2f * unit, h), new Color(.75f, .17f, .11f, fade));
                 float dot = 7f * unit, pulse = .45f + .55f * Mathf.Abs(Mathf.Sin(Time.realtimeSinceStartup * 2.5f));
@@ -514,7 +516,10 @@ namespace HideoutSiege
                 SiegeUi.Text(new Rect(box.x + 34f * unit, box.y, start.x - box.x - 34f * unit, h), "HIDEOUT IS BEING INVADED", leftText, 18f * unit, Faded(SiegeUi.Ink, fade));
                 Panel(start, overStart ? new Color(.5f, .12f, .08f, .95f * fade) : new Color(.3f, .07f, .05f, .9f * fade),
                     new Color(.85f, .3f, .22f, (overStart ? .8f : .45f) * fade), unit);
-                SiegeUi.Text(start, "START THE DEFENSE", middleText, 13f * unit, Faded(SiegeUi.Ink, fade));
+                SiegeUi.Text(start, away ? "AWAY FROM HOME" : "START THE DEFENSE", middleText, 13f * unit, Faded(away ? SiegeUi.Dim : SiegeUi.Ink, fade));
+                if (away && start.Contains(mouse))
+                    SiegeUi.Text(new Rect(box.x, box.yMax + 4f * unit, w, 20f * unit), "You can only defend it from your hideout's extract. Let them in, or go raiding and they'll help themselves while you're out.",
+                        middleText, 12f * unit, Faded(SiegeUi.Dim, fade));
                 Panel(later, overLater ? new Color(.2f, .2f, .19f, .95f * fade) : new Color(.1f, .1f, .1f, .9f * fade),
                     new Color(1f, 1f, 1f, (overLater ? .35f : .15f) * fade), unit);
                 SiegeUi.Text(later, "LATER", middleText, 13f * unit, Faded(overLater ? SiegeUi.Ink : SiegeUi.Dim, fade));
@@ -537,7 +542,7 @@ namespace HideoutSiege
                     SiegeDecline.Start(() => { if (status != null) status.Invaded = false; Refresh(); });
                 }
             }
-            if (GUI.Button(start, GUIContent.none, GUIStyle.none) && SiegeLauncher.Launch()) hidden = true;
+            if (GUI.Button(start, GUIContent.none, GUIStyle.none) && !away && SiegeLauncher.Launch()) hidden = true;
             if (GUI.Button(later, GUIContent.none, GUIStyle.none)) hidden = true;
         }
 
@@ -545,6 +550,8 @@ namespace HideoutSiege
         // drop or leave, and keeps your best.
         private static void DrawOwnSieges(float unit)
         {
+            // Vagabond: only at home.
+            if (SiegeCompat.AwayFromHideout) return;
             float w = 220f * unit, h = 24f * unit, gap = 4f * unit;
             var practice = new Rect((UnityEngine.Screen.width - w) / 2f, 40f * unit + 28f * unit + gap, (w - gap) / 2f, h);
             var endless = new Rect(practice.xMax + gap, practice.y, (w - gap) / 2f, h);
