@@ -442,6 +442,7 @@ namespace HideoutSiege
             // Before the door or barricade goes: whoever's behind it is shielded by it.
             Wound(at);
             SiegeEntries.Blasted(at);
+            SiegeCctv.Blasted(at);
             if (defence != null)
             {
                 SiegeDecor.Blow(defence);
@@ -512,7 +513,8 @@ namespace HideoutSiege
                     Plugin.Log.LogInfo($"[siege] {(player.IsYourPlayer ? "You were" : "A " + player.Profile.Info.Settings.Role + " was")} {distance:F1} m from the blast, shielded by {shield.name}.");
                     continue;
                 }
-                float share = Mathf.Clamp01(1f - (distance - WoundFull) / (WoundRange - WoundFull));
+                // Close behind a blast shield, most of it misses you.
+                float share = Mathf.Clamp01(1f - (distance - WoundFull) / (WoundRange - WoundFull)) * SiegeShield.Spared(at, player.Position);
                 try
                 {
                     foreach (var (part, damage) in Wounds)
@@ -570,7 +572,7 @@ namespace HideoutSiege
             float distance = Vector3.Distance(eyes, at);
             if (distance > ConcussionRange) return;
             bool sees = distance <= BlindRange && !Physics.Linecast(at + Vector3.up * .1f, eyes, EFTHardSettings.Instance.MOVEMENT_MASK, QueryTriggerInteraction.Ignore);
-            float near = 1f - distance / ConcussionRange;
+            float near = (1f - distance / ConcussionRange) * SiegeShield.Spared(at, me.Position);
             health.DoContusion(4f + 14f * near, Mathf.Clamp01(near + .25f));
             if (sees)
             {
@@ -728,6 +730,16 @@ namespace HideoutSiege
             if (!SiegeLauncher.InSiege) return true;
             __result = null;
             if (interactive is Appliance || interactive is EFT.Hideout.ShootingRange.InteractiveShootingRange) return false;
+            if (interactive is SiegeShutterSwitch shutter)
+            {
+                __result = SiegeConsole.ShutterActions(shutter, owner);
+                return false;
+            }
+            if (interactive is Component desk && desk.GetComponentInParent<EFT.Hideout.HideoutArea>()?.AreaTemplate?.Type == EAreaType.Security)
+            {
+                var console = SiegeConsole.ActionsFor(owner);
+                if (console != null) { __result = console; return false; }
+            }
             if (interactive is SiegeRebuildSpot rebuild)
             {
                 __result = SiegeRebuild.ActionsFor(rebuild, owner);

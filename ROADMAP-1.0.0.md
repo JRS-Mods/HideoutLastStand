@@ -14,11 +14,11 @@ What's planned for 1.0.0, against what 0.3.1 already does. `[x]` done, `[~]` par
 
 Already in: sandbags, steel barricade, barbed wire, mounted gun, front door upgrades.
 
-- [ ] **Blast shields:** stop bullets, take less explosive damage; attackers blow them with charges. New model.
-- [ ] **CCTV:** cameras on entrances, a monitor showing their feeds. Need power; attackers can destroy them.
-- [ ] **Intrusion alarms:** motion and door sensors. Higher Security shows which entrance was hit.
-- [ ] **Security shutters:** doors inside the hideout that split it into sections; attackers breach each one.
-- [ ] **Emergency power:** a battery that runs chosen systems (lights, cameras, shutters, gun) when the generator's down.
+- [x] **Blast shields.**
+- [x] **CCTV:** cameras, watched at the Security station; need power; blasts and saboteurs put them out (not gunfire).
+- [x] **Intrusion alarms:** door sensors (unlock) and placed motion sensors.
+- [x] **Security shutters.**
+- [x] **Emergency power.**
 
 ## 2. Smarter attackers
 
@@ -44,7 +44,7 @@ Already in: closed doors and defences get charged; attackers are steered to you 
 
 Already in: Security counts most towards the defence rating, picks the front door, lowers what's taken on a defeat, unlocks the mounted gun (2+) and the door upgrades (2 and 3).
 
-- [~] **Unlocks by Security level:** built at the Security station. Done: alarm, reinforced locks, extra barricades, gun overhaul, advanced breach detection. Listed but locked: CCTV, motion sensors, shutters, emergency power.
+- [x] **Unlocks by Security level:** all nine, built at the Security station.
   - Level 1: basic alarms, reinforced locks, more barricades
   - Level 2: CCTV, better mounted gun, motion sensors
   - Level 3: shutters, emergency power, advanced breach detection
@@ -76,5 +76,5 @@ Already in: Security counts most towards the defence rating, picks the front doo
 - [x] **Repair barricades between waves** with materials you carry.
 - [x] **Reinforcements** mid-wave.
 - [x] **Endless mode:** survive as long as you can, with records.
-- [ ] **Fika spectating:** dead players watch through the CCTV. Needs CCTV.
-- [ ] **Security console:** lock doors, switch cameras, run powered equipment. Needs shutters, CCTV and emergency power.
+- [x] **Fika spectating** through the cameras (as long as Fika keeps a dead player in the raid: untested).
+- [x] **Security console** at the Security station.

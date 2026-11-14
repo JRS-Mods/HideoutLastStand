@@ -69,6 +69,10 @@ namespace HideoutSiege
             SiegeSandbags.OfferAsDecor();
             SiegeSteel.Offer();
             SiegeBarbedWire.Offer();
+            SiegeShield.Offer();
+            SiegeCctv.Offer();
+            SiegeSensors.Offer();
+            SiegeShutters.Offer();
             new Harmony(Id).PatchAll(typeof(Plugin).Assembly);
             SiegeDoorUpgrades.Patch(new Harmony(Id + ".door"));
             Logger.LogInfo("Hideout Last Stand loaded.");
@@ -106,11 +110,16 @@ namespace HideoutSiege
             SiegeSmoke.Update();
             SiegeFlashes.Update();
             SiegeRebuild.Update();
+            SiegeCctv.Update();
+            SiegeCctvView.Update();
+            SiegeShutters.Update();
+            SiegePower.Update();
         }
 
         private void OnGUI()
         {
             MenuAlert.Draw();
+            SiegeCctvView.Draw();
             SiegeHud.Draw();
             SiegeDefeatScreen.Draw();
         }

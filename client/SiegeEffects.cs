@@ -261,7 +261,7 @@ namespace HideoutSiege
 
         internal static bool Built => HideoutCopy.Levels().TryGetValue(EAreaType.Generator, out int level) && level > 0;
 
-        internal static string ActionName => Tripped ? "Reset the breaker" : SiegeLights.PowerOut ? "Turn on the generator" : "Turn off the generator";
+        internal static string ActionName => Tripped ? "Reset the breaker" : Off ? "Turn on the generator" : "Turn off the generator";
 
         /// <summary>A power surge tripped the breaker: it's off until someone resets it at the generator.</summary>
         internal static bool Tripped => SiegeState.Get("tripped") == "1";
@@ -269,7 +269,7 @@ namespace HideoutSiege
         // On the host.
         internal static void Trip()
         {
-            if (Cut || SiegeLights.PowerOut) return;
+            if (Cut || Off) return;
             SiegeState.Set("tripped", "1");
             Set(true);
             Net.SendGenerator(true, false);
@@ -296,7 +296,7 @@ namespace HideoutSiege
         {
             if (Cut) return;
             if (Tripped) { Net.Act("breaker"); return; }
-            bool off = !SiegeLights.PowerOut;
+            bool off = !Off;
             Set(off);
             Net.SendGenerator(off, false);
         }
@@ -312,14 +312,20 @@ namespace HideoutSiege
         {
             if (cut) Cut = true;
             if (Cut) off = true;
-            if (off) SiegeLights.CutPower();
-            else SiegeLights.PowerBack();
+            Off = off;
+            // The emergency battery may keep the lights on.
+            bool lit = !off || (SiegePower.OnBattery && SiegePower.IsChosen(SiegePower.Lights));
+            if (lit) SiegeLights.PowerBack();
+            else SiegeLights.CutPower();
             // Its running noise goes with it.
             foreach (var hum in Object.FindObjectsOfType<AudioSource>())
                 if (hum.transform.root.name == Station) hum.enabled = !off;
         }
 
-        internal static void Reset() => Cut = false;
+        internal static void Reset() { Cut = false; Off = false; }
+
+        /// <summary>Whether the generator's off (switched off, tripped or cut), whatever the battery's running.</summary>
+        internal static bool Off { get; private set; }
     }
 
     /// <summary>

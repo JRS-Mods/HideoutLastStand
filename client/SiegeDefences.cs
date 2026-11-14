@@ -73,6 +73,9 @@ namespace HideoutSiege
             SiegeWireTrap.Reset();
             SiegeDecor.Reset();
             SiegeRebuild.Reset();
+            SiegeCctv.Reset();
+            SiegeShutters.Reset();
+            SiegePower.Reset();
             SiegeGun.Reset();
             SiegeStations.Reset();
             SiegeMannequins.Reset();

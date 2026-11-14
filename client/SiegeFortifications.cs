@@ -105,6 +105,9 @@ namespace HideoutSiege
             switch (key)
             {
                 case SiegeSteel.DecorKey: return 3;
+                case SiegeShutters.DecorKey: return 3;
+                case SiegeShield.DecorKey: return 2;
+                case SiegeCctv.DecorKey: return 2;
                 case SiegeGun.DecorKey: return 8;
                 default: return 1;
             }
@@ -160,7 +163,7 @@ namespace HideoutSiege
         }
 
         /// <summary>The ones still standing.</summary>
-        internal static List<Transform> Standing() => blockers.Where(b => b != null && b.gameObject.activeInHierarchy).ToList();
+        internal static List<Transform> Standing() => blockers.Where(b => b != null && b.gameObject.activeInHierarchy && !SiegeShutters.IsOpen(b)).ToList();
 
         /// <summary>
         /// Runs the action with your defences out of the way, so the floor behind them gets walked, as it's walked with the
@@ -218,7 +221,7 @@ namespace HideoutSiege
             Physics.SyncTransforms();
         }
 
-        internal static string Kind(Transform b) => IsSteel(b) ? "steel barricade" : "sandbags";
+        internal static string Kind(Transform b) => IsSteel(b) ? "steel barricade" : b.GetComponent<SiegeShield.Mark>() != null ? "blast shield" : b.GetComponent<SiegeShutters.Mark>() != null ? "security shutter" : "sandbags";
 
         private static bool IsSteel(Transform b) => b.GetComponentInChildren<SteelMark>(true) != null;
 

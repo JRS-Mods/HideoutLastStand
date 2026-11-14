@@ -1031,6 +1031,7 @@ namespace HideoutSiege
                 if (Time.time >= nextRetarget) { nextRetarget = Time.time + RetargetEvery; Retarget(); }
                 if (Time.time >= nextDoorCheck) { nextDoorCheck = Time.time + DoorCheckEvery; CheckDoors(); CheckDefences(); CheckStuck(); }
                 if (HideoutCopy.Unlocked(SiegeUnlocks.Alarm)) Sensors();
+                SiegeSensors.Check(attackers);
                 TrackObjectives();
                 if (!Defenders().Any()) { Defeat(); yield break; }
                 yield return new WaitForSeconds(.5f);

@@ -69,6 +69,7 @@ namespace HideoutSiege
         /// <summary>On the host: what a player did (here or in another player's game).</summary>
         internal static void Do(string action)
         {
+            if (action != null && SiegeConsole.Do(action)) return;
             switch (action)
             {
                 case "vents": SiegeSmoke.Clear(); break;

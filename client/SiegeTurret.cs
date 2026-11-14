@@ -119,7 +119,7 @@ namespace HideoutSiege
             // Topped up while they're not coming in.
             if (SiegeState.Phase == SiegePhase.Prep || SiegeState.Phase == SiegePhase.Intermission) rounds = PerWave;
             // It runs on the hideout's power: with that cut, it's only a gun someone has to work.
-            if (gun.Locked || SiegeState.Phase != SiegePhase.Fighting || SiegeCinematic.Active || SiegeLights.PowerOut)
+            if (gun.Locked || SiegeState.Phase != SiegePhase.Fighting || SiegeCinematic.Active || !SiegePower.Has(SiegePower.Gun))
             {
                 target = null;
                 inSight = false;

@@ -31,6 +31,10 @@ namespace HideoutSiege
             SiegeSandbags.ArmDecor();
             SiegeSteel.Arm();
             SiegeBarbedWire.Arm();
+            SiegeShield.Arm();
+            SiegeCctv.Arm();
+            SiegeSensors.Arm();
+            SiegeShutters.Arm();
             OpenTheRange();
             SiegeEntries.BuildTunnel();
             BuildNavMesh();
@@ -49,6 +53,10 @@ namespace HideoutSiege
             SiegeSandbags.ArmDecor();
             SiegeSteel.Arm();
             SiegeBarbedWire.Arm();
+            SiegeShield.Arm();
+            SiegeCctv.Arm();
+            SiegeSensors.Arm();
+            SiegeShutters.Arm();
             OpenTheRange();
             if (HideoutCopy.CopiesBuilt) SiegeEntries.BuildTunnel();
             BuildNavMesh();

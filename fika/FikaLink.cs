@@ -264,7 +264,7 @@ namespace HideoutSiege.Fika
             {
                 SiegeGenerator.Set(p.Off, p.Cut);
                 // What it really is now: a switch flipped after the cut doesn't turn anything back on.
-                if (host) SendGenerator(SiegeLights.PowerOut, SiegeGenerator.Cut);
+                if (host) SendGenerator(SiegeGenerator.Off, SiegeGenerator.Cut);
             }));
             network.RegisterPacket<SiegeActionPacket, NetPeer>((p, from) => Safely(() => { if (host) Net.ReceivedAction(p.Action); }));
             network.RegisterPacket<SiegeSandbagPacket, NetPeer>((p, from) => Safely(() => Net.ReceivedSandbags(new Vector3(p.X, p.Y, p.Z), p.Yaw)));
@@ -318,7 +318,7 @@ namespace HideoutSiege.Fika
                 network.SendDataToPeer(ref layout, DeliveryMethod.ReliableOrdered, from);
                 var state = State();
                 network.SendDataToPeer(ref state, DeliveryMethod.ReliableOrdered, from);
-                var generator = new SiegeGeneratorPacket { Off = SiegeLights.PowerOut, Cut = SiegeGenerator.Cut };
+                var generator = new SiegeGeneratorPacket { Off = SiegeGenerator.Off, Cut = SiegeGenerator.Cut };
                 network.SendDataToPeer(ref generator, DeliveryMethod.ReliableOrdered, from);
                 foreach (var (player, items) in SiegeAsk.OwnedSoFar())
                 {

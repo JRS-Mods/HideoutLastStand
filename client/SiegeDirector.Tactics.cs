@@ -118,7 +118,25 @@ namespace HideoutSiege
         // breaker's tripped, lights and mounted gun out until someone resets it.
         private IEnumerator Saboteur(int wave)
         {
-            if (!Plugin.SmarterAttackers.Value || wave < 2 || !SiegeGenerator.Built || SiegeGenerator.Cut || UnityEngine.Random.value > .5f) yield break;
+            if (!Plugin.SmarterAttackers.Value || wave < 2 || UnityEngine.Random.value > .5f) yield break;
+            // Your cameras, if you've some working: half the time he goes for one of those.
+            var camera = SiegeCctv.Cameras.Where(c => c != null && c.gameObject.activeInHierarchy).OrderBy(_ => UnityEngine.Random.value).FirstOrDefault();
+            if (camera != null && (UnityEngine.Random.value < .5f || !SiegeGenerator.Built || SiegeGenerator.Cut))
+            {
+                yield return new WaitForSeconds(3f);
+                var wrecker = attackers.Where(b => b != null && !b.IsDead && !Waiting.Contains(b) && !Breachers.Contains(b) && !BossOrGuard(b.Profile.Info.Settings.Role)).OrderBy(_ => UnityEngine.Random.value).FirstOrDefault();
+                if (wrecker == null || finished) yield break;
+                Vector3 under = NavMesh.SamplePosition(camera.position, out var floor, 3f, NavMesh.AllAreas) ? floor.position : camera.position;
+                if (HideoutCopy.Unlocked(SiegeUnlocks.Detection)) SiegeMarkers.Breach(under, "SABOTEUR: CAMERA");
+                yield return RushTo(wrecker, under);
+                if (wrecker == null || wrecker.IsDead || finished || (wrecker.Position - under).sqrMagnitude > 2.5f * 2.5f) yield break;
+                yield return new WaitForSeconds(2f);
+                if (wrecker == null || wrecker.IsDead || finished) yield break;
+                SiegeCctv.Wrecked(camera);
+                SiegeState.Notify("They've put out one of your cameras", 3f);
+                yield break;
+            }
+            if (!SiegeGenerator.Built || SiegeGenerator.Cut) yield break;
             var generator = Object.FindObjectsOfType<HideoutArea>().FirstOrDefault(a => a.AreaTemplate != null && a.AreaTemplate.Type == EAreaType.Generator);
             if (generator == null) yield break;
             yield return new WaitForSeconds(3f);
@@ -132,7 +150,7 @@ namespace HideoutSiege
             if (bot == null || bot.IsDead || finished || (bot.Position - at).sqrMagnitude > 2.5f * 2.5f) yield break;
             float done = Time.time + 3f;
             while (Time.time < done && bot != null && !bot.IsDead && !finished) yield return null;
-            if (bot == null || bot.IsDead || finished || SiegeGenerator.Cut || SiegeLights.PowerOut) yield break;
+            if (bot == null || bot.IsDead || finished || SiegeGenerator.Cut || SiegeGenerator.Off) yield break;
             SiegeGenerator.Trip();
             GeneratorLost();
             SiegeState.Announce("THEY'VE SABOTAGED THE GENERATOR", 3f);
