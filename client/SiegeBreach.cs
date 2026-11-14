@@ -533,6 +533,34 @@ namespace HideoutSiege
         }
 
         // Too close and you're concussed for a while. If you could see it as well, you're blinded.
+        /// <summary>
+        /// A flashbang they've thrown in: a bang and a flash, and anyone looking its way within 15 metres is blinded for a
+        /// few seconds (more the nearer), deafened a little. It hurts nobody.
+        /// </summary>
+        internal static void Flashbang(Vector3 at)
+        {
+            try
+            {
+                if (Singleton<Systems.Effects.Effects>.Instantiated) Singleton<Systems.Effects.Effects>.Instance.EmitGrenade("Grenade_flash", at, Vector3.up);
+            }
+            catch (Exception) { }
+            SiegeSounds.Play("breach");
+            Plugin.Instance.StartCoroutine(SiegeLights.Flash(at));
+            var me = Singleton<GameWorld>.Instance?.MainPlayer;
+            var health = me?.ActiveHealthController;
+            if (health == null || !health.IsAlive) return;
+            Vector3 eyes = me.Position + Vector3.up * 1.5f;
+            float distance = Vector3.Distance(eyes, at);
+            if (distance > 15f) return;
+            health.DoContusion(3f, .3f);
+            if (Physics.Linecast(at + Vector3.up * .1f, eyes, EFTHardSettings.Instance.MOVEMENT_MASK, QueryTriggerInteraction.Ignore)) return;
+            // Facing it blinds; with your back to it, much less.
+            float facing = Vector3.Dot(me.LookDirection.normalized, (at - eyes).normalized);
+            float strength = Mathf.Clamp01(1f - distance / 15f) * (facing > .2f ? 1f : .35f);
+            health.DoBurnEyes(at, strength, strength, 2f + 4f * strength);
+            Plugin.Log.LogInfo($"[siege] Flashbanged at {distance:F1} m ({strength:P0}).");
+        }
+
         private static void Stun(Vector3 at)
         {
             var me = Singleton<GameWorld>.Instance?.MainPlayer;

@@ -63,9 +63,10 @@ namespace HideoutSiege
             if (saved == null) saved = new Saved(settings, offline);
             Prepare(settings, location);
             if (offline != null) Prepare(offline, location);
+            // Before the hideout's read: a siege of your own doesn't use up the invasion's roll.
+            Mode = mode ?? "";
             // In case a Fika headless hosts it: it needs to know what your hideout looks like.
             SiegeOwner.Tell();
-            Mode = mode ?? "";
             try { SPT.Common.Http.RequestHandler.PostJson(SiegeIds.RouteMode, Newtonsoft.Json.JsonConvert.SerializeObject(new { Mode })); }
             catch (System.Exception e) { Plugin.Log.LogWarning("[siege] Couldn't tell the server which siege this is: " + e.Message); }
             AccessTools.Method(typeof(MainMenuShowOperation), "method_52").Invoke(menu, null);

@@ -25,7 +25,7 @@ namespace HideoutSiege.Server;
 /// raid's result is saved, so the game shows it the moment you're back in the menu.
 /// </summary>
 [Injectable(TypePriority = OnLoadOrder.PostLoad + 51)]
-public sealed class SiegeDefeat(ItemHelper itemHelper, HandbookHelper handbook, MailSendService mail, SiegeStore store, ISptLogger<SiegeDefeat> logger) : IOnLoad
+public sealed class SiegeDefeat(ItemHelper itemHelper, HandbookHelper handbook, MailSendService mail, SiegeStore store, SiegeStolen stolen, ISptLogger<SiegeDefeat> logger) : IOnLoad
 {
     private static SiegeDefeat? instance;
     private void Warn(string text) => logger.Warning(text);
@@ -82,17 +82,17 @@ public sealed class SiegeDefeat(ItemHelper itemHelper, HandbookHelper handbook, 
         int take = Math.Max(1, MostTaken(tier, security) + store.LastDifficulty(session.ToString()) - 1);
         double health = HealthLeft(medstation);
 
-        var stolen = Steal(pmc, take);
+        var taken = Steal(session.ToString(), pmc, take);
         var wrecked = Wreck(pmc);
         Hurt(pmc, health);
         store.RecordDefeat(session.ToString(), new SiegeDefeatReport
         {
-            Taken = stolen.Select(t => new SiegeTaken { Name = t.Name, Worth = Math.Round(t.Worth) }).ToList(),
+            Taken = taken.Select(t => new SiegeTaken { Name = t.Name, Worth = Math.Round(t.Worth) }).ToList(),
             Wrecked = wrecked, Tier = tier, MostTaken = take,
             Health = health, Energy = LeftOver, Hydration = LeftOver, Security = security, Medstation = medstation,
         });
 
-        string what = stolen.Count == 0 ? "nothing worth taking" : string.Join(", ", stolen.Select(t => t.Name));
+        string what = taken.Count == 0 ? "nothing worth taking" : string.Join(", ", taken.Select(t => t.Name));
         string broke = wrecked.Count == 0 ? "" : " On the way out they wrecked your " + string.Join(" and ", wrecked.Select(w => $"{w.Name} ({w.Was} to {w.Now})")) + ".";
         mail.SendDirectNpcMessageToPlayer(session, "54cb50c76803fa8b248b4571", MessageType.MessageWithItems,
             $"They overran your hideout. While you were down they went through your stash, weapon racks and mannequins and took {what}.{broke} You came round badly hurt: patch yourself up before your next raid.",
@@ -135,9 +135,10 @@ public sealed class SiegeDefeat(ItemHelper itemHelper, HandbookHelper handbook, 
     }
 
     // The most valuable things in the stash, on the weapon racks and on the mannequins: they take the best of them.
-    private List<(string Name, double Worth)> Steal(PmcData pmc, int count)
+    private List<(string Name, double Worth)> Steal(string session, PmcData pmc, int count)
     {
         var picked = SiegeLoot.Candidates(pmc, itemHelper, handbook).Take(count).ToList();
+        stolen.Keep(session, pmc, picked);
         SiegeLoot.Remove(pmc, picked);
         return picked.Select(p => (itemHelper.GetItemName(p.Item.Template), p.Worth)).ToList();
     }

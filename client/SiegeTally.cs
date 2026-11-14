@@ -76,6 +76,29 @@ namespace HideoutSiege
             Net.Broadcast();
         }
 
+        /// <summary>Over the one who has your stolen gun, while he's in sight: what he's carrying.</summary>
+        internal static void Carrier(float w, float h, float unit)
+        {
+            string said = SiegeState.Get("carrier");
+            int bar = said.IndexOf('|');
+            if (bar < 0) return;
+            var camera = Camera.main;
+            var world = Singleton<GameWorld>.Instance;
+            if (camera == null || world == null) return;
+            string id = said.Substring(0, bar);
+            var him = world.AllAlivePlayersList.FirstOrDefault(p => p != null && p.ProfileId == id);
+            if (him == null) return;
+            Vector3 head = him.Position + Vector3.up * 2.1f;
+            Vector3 screen = camera.WorldToScreenPoint(head);
+            if (screen.z < 0f) return;
+            // Only with a clear line to him: no seeing him through walls.
+            Vector3 eye = camera.transform.position;
+            if (Physics.Linecast(eye, head - Vector3.up * .3f, EFTHardSettings.Instance.MOVEMENT_MASK, QueryTriggerInteraction.Ignore)) return;
+            if (label == null) label = SiegeUi.Style(TextAnchor.MiddleCenter, true);
+            float sx = screen.x * w / camera.pixelWidth, sy = h - screen.y * h / camera.pixelHeight;
+            SiegeUi.Text(new Rect(sx - 150f * unit, sy - 10f * unit, 300f * unit, 20f * unit), "YOUR " + said.Substring(bar + 1), label, 13f * unit, new Color(1f, .8f, .35f, .95f));
+        }
+
         internal static void Draw(float w, float h, float unit)
         {
             string now = SiegeState.Get("breach");

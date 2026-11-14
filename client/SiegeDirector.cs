@@ -133,7 +133,7 @@ namespace HideoutSiege
     /// Runs the attack on the host (or alone). The first few attackers wait outside the front door while the defenders
     /// wake up and get ready. Then the door goes, and every wave comes down the stairwell and through it.
     /// </summary>
-    internal sealed class SiegeDirector : MonoBehaviour
+    internal sealed partial class SiegeDirector : MonoBehaviour
     {
         // Black Division's bot types, added by that mod when it's installed.
         // Black Division's assault troops and its raiders: the two it gives gear to (its lead, breacher and support types have
@@ -246,6 +246,7 @@ namespace HideoutSiege
             scheduled = waves.Length;
             if (endless) SiegeState.TotalWaves = 0;
             SiegeEvents.Plan(waves.Length, HideoutCopy.Seed ?? 0);
+            PlanObjectives();
             Plugin.Log.LogInfo($"[siege] Tier {tier}: {string.Join(", ", waves.Select(w => w.ToString()))}. Black Division bots: {(HaveBlackDivision() ? "mod" : "stand-ins")}.");
 
             SiegeState.Wave = 1;
@@ -316,6 +317,7 @@ namespace HideoutSiege
 
             SiegeBreach.Blow();
             SiegeMarkers.Breach(SiegeBreach.FrontCharge, "FRONT DOOR");
+            FlashThrough(SiegeBreach.Doorway, 0);
             Broke("frontdoor", "Front door", SiegeBreach.FrontCharge);
             if (gateCharged)
             {
@@ -347,6 +349,7 @@ namespace HideoutSiege
                 // The next wave comes in during the break rather than the fight, and waits up the stairs.
                 var order = OrderFor(waves[i]);
                 PlanSecondEntry(i, order.Count);
+                StartCoroutine(Scout(waves[i]));
                 // Advanced breach detection: where this wave's coming in, before it does.
                 if (HideoutCopy.Unlocked(SiegeUnlocks.Detection))
                 {
@@ -377,7 +380,10 @@ namespace HideoutSiege
                 SiegeEvents.WaveStarted(i);
                 if (second == Second.Tunnel) StartCoroutine(TunnelEntry());
                 else if (second == Second.Emergency) StartCoroutine(EmergencyEntry());
-                StartCoroutine(Release());
+                StartCoroutine(Release(TogetherAfter()));
+                StartCoroutine(Saboteur(i));
+                StartCoroutine(Thief(i));
+                StartCoroutine(IntelSaboteur(i));
                 yield return RunWave(order, i);
                 if (finished) yield break;
             }
@@ -584,11 +590,11 @@ namespace HideoutSiege
         }
 
         // One after another: all of them at once would jam on the stairs.
-        private IEnumerator Release()
+        private IEnumerator Release(float after = 0f)
         {
             staging = false;
             // Route-finding only learns the way through a blown door a moment after it's gone.
-            yield return new WaitForSeconds(DoorClearsAfter);
+            yield return new WaitForSeconds(DoorClearsAfter + after);
             foreach (var bot in Waiting.ToList())
             {
                 if (finished) yield break;
@@ -631,6 +637,7 @@ namespace HideoutSiege
                 SiegeBreach.Blast(at);
                 Net.SendDoor(true, at);
                 Broke("wall", "Wall", at);
+                FlashThrough(SiegeEntries.TunnelInside, SiegeState.Wave - 1);
                 yield return new WaitForSeconds(DoorClearsAfter);
             }
             Vector3 inside = NavMesh.SamplePosition(SiegeEntries.TunnelInside, out var hit, 2f, NavMesh.AllAreas) ? hit.position : SiegeEntries.TunnelInside;
@@ -662,7 +669,7 @@ namespace HideoutSiege
                 secondSpots.AddRange(SiegeEntries.TunnelHolding);
             }
             else if (EmergencySpots(secondSpots)) second = Second.Emergency;
-            if (second != Second.None) secondQuota = Mathf.Max(1, Mathf.Min(coming, atOnce) / SecondEntryShare);
+            if (second != Second.None) secondQuota = SecondShare(Mathf.Min(coming, atOnce));
         }
 
         // Out of sight behind the Emergency Wall's door, on the side further from everyone defending.
@@ -727,6 +734,7 @@ namespace HideoutSiege
                 Net.SendDoor(true, at);
                 emergencyBlown = true;
                 Broke("wall", "Emergency Wall", at);
+                FlashThrough(emergencyCentre, SiegeState.Wave - 1);
                 yield return new WaitForSeconds(DoorClearsAfter);
                 breachInProgress = false;
             }
@@ -975,8 +983,27 @@ namespace HideoutSiege
             // Staged in the break, some of the wave are already in: the wave's whole size is those and the rest.
             int size = queued + Waiting.Count;
             int reinforcing = SiegeModes.Reinforcing(index, size);
+            bool regroup = Regroups(index);
+            float regroupAt = 0f;
             while (!finished)
             {
+                // Going badly for them: the last few pull back, and come again with more.
+                if (regroup && regroupAt == 0f && queued == 0 && SiegeState.Remaining >= 2 && SiegeState.Remaining <= Mathf.Max(2, size * 2 / 5))
+                {
+                    FallBack();
+                    regroupAt = Time.time + RegroupAfter;
+                }
+                if (regroup && regroupAt > 0f && Time.time >= regroupAt)
+                {
+                    regroup = false;
+                    int more = Mathf.Max(1, Mathf.RoundToInt(size * .3f));
+                    var role = Reinforcement(waves[index]);
+                    for (int r = 0; r < more; r++) order.Insert(0, role);
+                    queued += more;
+                    SiegeState.Announce("THEY'RE COMING BACK", 3f);
+                    SiegeMarkers.Breach(SiegeBreach.Doorway, "THEY'RE COMING BACK");
+                    Plugin.Log.LogInfo($"[siege] They're back, with {more} more.");
+                }
                 // Half of them down: the reinforcements turn up, by the front door, of the toughest kind in the wave.
                 if (reinforcing > 0 && SiegeState.Remaining > 0 && SiegeState.Remaining <= size / 2)
                 {
@@ -1003,6 +1030,7 @@ namespace HideoutSiege
                 if (Time.time >= nextRetarget) { nextRetarget = Time.time + RetargetEvery; Retarget(); }
                 if (Time.time >= nextDoorCheck) { nextDoorCheck = Time.time + DoorCheckEvery; CheckDoors(); CheckDefences(); CheckStuck(); }
                 if (HideoutCopy.Unlocked(SiegeUnlocks.Alarm)) Sensors();
+                TrackObjectives();
                 if (!Defenders().Any()) { Defeat(); yield break; }
                 yield return new WaitForSeconds(.5f);
             }
@@ -1130,6 +1158,7 @@ namespace HideoutSiege
                 return;
             }
             attackers.Add(bot);
+            CheckCarrier(bot);
             bot.GetPlayer.OnPlayerDeadOrUnspawn += _ => { SiegeState.Kills++; };
             bot.GetPlayer.OnPlayerDead += (_, killer, __, ___) => SiegeTally.Killed(killer);
             Plugin.Log.LogInfo($"[siege] {bot.Profile.Info.Settings.Role} in at {bot.Position}. Alive: {attackers.Count}");
@@ -1137,6 +1166,13 @@ namespace HideoutSiege
             {
                 var whole = bot.GetPlayer.ActiveHealthController?.GetBodyPartHealth(EBodyPart.Common);
                 if (whole != null) Plugin.Log.LogInfo($"[siege] {role}'s health: {whole.Value.Current:F0} of {whole.Value.Maximum:F0}.");
+            }
+            if (scoutPending)
+            {
+                scoutPending = false;
+                scout = bot;
+                Tell(bot);
+                return;
             }
             if (silentPending > 0)
             {
@@ -1611,6 +1647,7 @@ namespace HideoutSiege
             SiegeBreach.Blast(at);
             Net.SendDoor(true, at);
             Plugin.Log.LogInfo($"[siege] {door.name} at {centre:F1} is blown.");
+            FlashThrough(centre, SiegeState.Wave - 1);
             SiegeState.Set("doorsBlown", (++doorsBlown).ToString());
             EndBreach(bot);
         }
@@ -1721,6 +1758,7 @@ namespace HideoutSiege
         {
             if (SiegeGenerator.Cut) return;
             SiegeGenerator.CutForGood();
+            GeneratorLost();
             SiegeState.Announce("THEY'VE CUT THE POWER", 3f);
             Net.Broadcast();
             Plugin.Log.LogInfo("[siege] They cut the power.");

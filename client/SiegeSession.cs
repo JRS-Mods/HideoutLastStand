@@ -228,7 +228,10 @@ namespace HideoutSiege
     {
         public bool Invaded;
         public long NextInvasion, Now;
-        public int Wins, Losses, EndlessBest;
+        public int Wins, Losses, EndlessBest, NextSeed;
+        // Whether you've learned who leads the next attack, and the last sieges.
+        public bool Known;
+        public List<SiegeRecordShown> History = new List<SiegeRecordShown>();
         // A defeat the game hasn't shown yet: what they took.
         public SiegeDefeatShown Defeat;
     }
@@ -252,6 +255,14 @@ namespace HideoutSiege
         public int Most => MostTaken > 0 ? MostTaken : Mathf.Max(1, 4 - Security);
     }
 
+    public sealed class SiegeRecordShown
+    {
+        public long When;
+        public string Result, Leader;
+        public int Tier, Waves, Kills, Breaches;
+        public List<string> Objectives = new List<string>();
+    }
+
     public sealed class SiegeTakenItem
     {
         public string Name;
@@ -269,6 +280,10 @@ namespace HideoutSiege
         public int Tier, Waves, Kills;
         // 0 Easy to 3 Hardcore: how much they take if they win.
         public int Difficulty = 1;
+        public List<string> Objectives = new List<string>();
+        public bool Theft;
+        public string Leader;
+        public int Breaches;
     }
 
     /// <summary>The mod's conversation with its server half.</summary>
@@ -296,7 +311,13 @@ namespace HideoutSiege
 
         internal static void Report(bool victory, int tier, int waves, int kills)
         {
-            Fire(SiegeIds.RouteResult, JsonConvert.SerializeObject(new SiegeResult { Victory = victory, Tier = tier, Waves = waves, Kills = kills, Difficulty = (int)SiegeModes.Current }));
+            Fire(SiegeIds.RouteResult, JsonConvert.SerializeObject(new SiegeResult
+            {
+                Victory = victory, Tier = tier, Waves = waves, Kills = kills, Difficulty = (int)SiegeModes.Current,
+                Objectives = SiegeState.Get("met").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).ToList(),
+                Theft = SiegeState.Get("theft") == "1", Leader = SiegeState.Get("leader"),
+                Breaches = int.TryParse(SiegeState.Get("breach").Split('|')[0], out int b) ? b : 0,
+            }));
         }
 
         // Before the game's own end-of-raid message, so whatever it reloads after that is already right. Only the racks of
@@ -468,6 +489,7 @@ namespace HideoutSiege
                 return;
             }
             // Not while the menu's still loading after a raid: Start the Defense then would leave it blank.
+            if (SiegeThreatBoard.Open) { SiegeThreatBoard.Draw(status, unit); return; }
             if (status.Invaded) { if (!hidden && SiegeLauncher.MenuReady) DrawAlert(unit); }
             // The menu as it is now, not the last change of screen it told us about: starting the game, it shows the main
             // menu without telling anyone, and the countdown didn't appear until you'd been to another screen and back.
@@ -513,7 +535,8 @@ namespace HideoutSiege
                 SiegeUi.Fill(new Rect(box.x, box.y, 2f * unit, h), new Color(.75f, .17f, .11f, fade));
                 float dot = 7f * unit, pulse = .45f + .55f * Mathf.Abs(Mathf.Sin(Time.realtimeSinceStartup * 2.5f));
                 SiegeUi.Fill(new Rect(box.x + 18f * unit, box.y + (h - dot) / 2f, dot, dot), new Color(.9f, .22f, .14f, pulse * fade));
-                SiegeUi.Text(new Rect(box.x + 34f * unit, box.y, start.x - box.x - 34f * unit, h), "HIDEOUT IS BEING INVADED", leftText, 18f * unit, Faded(SiegeUi.Ink, fade));
+                string leader = status.Known ? SiegeThreatBoard.Leader(status) : null;
+                SiegeUi.Text(new Rect(box.x + 34f * unit, box.y, start.x - box.x - 34f * unit, h), leader != null ? "INVADED  ·  " + leader : "HIDEOUT IS BEING INVADED", leftText, 18f * unit, Faded(SiegeUi.Ink, fade));
                 Panel(start, overStart ? new Color(.5f, .12f, .08f, .95f * fade) : new Color(.3f, .07f, .05f, .9f * fade),
                     new Color(.85f, .3f, .22f, (overStart ? .8f : .45f) * fade), unit);
                 SiegeUi.Text(start, away ? "AWAY FROM HOME" : "START THE DEFENSE", middleText, 13f * unit, Faded(away ? SiegeUi.Dim : SiegeUi.Ink, fade));
@@ -555,22 +578,25 @@ namespace HideoutSiege
             float w = 220f * unit, h = 24f * unit, gap = 4f * unit;
             var practice = new Rect((UnityEngine.Screen.width - w) / 2f, 40f * unit + 28f * unit + gap, (w - gap) / 2f, h);
             var endless = new Rect(practice.xMax + gap, practice.y, (w - gap) / 2f, h);
+            var board = new Rect(practice.x, practice.yMax + gap, w, h);
             string best = status != null && status.EndlessBest > 0 ? $"ENDLESS  ·  {status.EndlessBest}" : "ENDLESS";
             if (Event.current.type == EventType.Repaint)
             {
                 Vector2 mouse = Event.current.mousePosition;
-                foreach (var (rect, text) in new[] { (practice, "PRACTICE"), (endless, best) })
+                string intel = status != null && status.Known ? SiegeThreatBoard.Leader(status) : null;
+                foreach (var (rect, text) in new[] { (practice, "PRACTICE"), (endless, best), (board, intel != null ? "THREAT BOARD  ·  " + intel : "THREAT BOARD") })
                 {
                     bool over = rect.Contains(mouse);
                     Panel(rect, over ? new Color(.2f, .2f, .19f, .95f) : new Color(.03f, .03f, .03f, .8f), new Color(1f, 1f, 1f, over ? .35f : .1f), unit);
                     SiegeUi.Text(rect, text, middleText, 11f * unit, over ? SiegeUi.Ink : SiegeUi.Dim);
                 }
                 if (practice.Contains(mouse) || endless.Contains(mouse))
-                    SiegeUi.Text(new Rect(0f, practice.yMax + 3f * unit, UnityEngine.Screen.width, 18f * unit),
+                    SiegeUi.Text(new Rect(0f, board.yMax + 3f * unit, UnityEngine.Screen.width, 18f * unit),
                         practice.Contains(mouse) ? "Try your defences: you leave with exactly what you brought, win or lose." : "Wave after wave until you drop, or leave in a break. What you carry is at risk; your stash isn't.",
                         middleText, 11f * unit, SiegeUi.Dim);
             }
-            if (GUI.Button(practice, GUIContent.none, GUIStyle.none)) SiegeLauncher.Launch(SiegeLauncher.Practice);
+            if (GUI.Button(board, GUIContent.none, GUIStyle.none)) SiegeThreatBoard.Open = true;
+            else if (GUI.Button(practice, GUIContent.none, GUIStyle.none)) SiegeLauncher.Launch(SiegeLauncher.Practice);
             else if (GUI.Button(endless, GUIContent.none, GUIStyle.none)) SiegeLauncher.Launch(SiegeLauncher.Endless);
         }
 

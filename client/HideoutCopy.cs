@@ -164,6 +164,16 @@ namespace HideoutSiege
         /// <summary>A point by the beds, where it is now that other mods may have moved the Rest Space.</summary>
         internal static Vector3 InRestSpace(Vector3 point) => restMoved.MultiplyPoint3x4(point);
 
+        private static int? ServerSeed()
+        {
+            try
+            {
+                var status = Newtonsoft.Json.JsonConvert.DeserializeObject<SiegeStatus>(SPT.Common.Http.RequestHandler.PostJson(SiegeIds.RouteState, "{}"));
+                return status != null && status.NextSeed > 0 ? status.NextSeed : (int?)null;
+            }
+            catch (Exception) { return null; }
+        }
+
         internal static Dictionary<string, string> Copies()
         {
             SiegeOwner.Ask();
@@ -183,7 +193,9 @@ namespace HideoutSiege
             copies[UnlocksKey] = string.Join(",", built.Unlocks);
             copies[DamageKey] = Newtonsoft.Json.JsonConvert.SerializeObject(built.Damage);
             copies[PointsKey] = built.Points.ToString();
-            copies[SeedKey] = (NextRoll ?? new System.Random().Next(1, int.MaxValue)).ToString();
+            // The invasion's roll is the server's, made when it was scheduled, so it can be learned ahead. A siege of your own
+            // rolls its own.
+            copies[SeedKey] = (NextRoll ?? (SiegeLauncher.Mode == "" ? ServerSeed() : null) ?? new System.Random().Next(1, int.MaxValue)).ToString();
             if (useRoll) NextRoll = null;
             foreach (var copier in Copiers)
                 try

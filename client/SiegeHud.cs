@@ -137,6 +137,29 @@ namespace HideoutSiege
             if (!string.IsNullOrEmpty(under)) SiegeUi.Text(new Rect(0, y + 56f * unit, w, 16f * unit), under, label, 12f * unit, SiegeUi.Dim);
         }
 
+        private static GUIStyle objective;
+
+        // Top left: each objective, a square by it: grey while it's open, green met, red failed.
+        private static void DrawObjectives(float unit)
+        {
+            string all = SiegeState.Get("objectives");
+            if (string.IsNullOrEmpty(all)) return;
+            if (objective == null) objective = SiegeUi.Style(TextAnchor.MiddleLeft, false);
+            float x = 28f * unit, y = 150f * unit, row = 20f * unit, dot = 8f * unit;
+            SiegeUi.Text(new Rect(x, y, 400f * unit, row), "OBJECTIVES", objective, 11f * unit, SiegeUi.Dim);
+            y += row;
+            foreach (string line in all.Split(';'))
+            {
+                int bar = line.LastIndexOf('|');
+                if (bar < 0) continue;
+                string text = line.Substring(0, bar), state = line.Substring(bar + 1);
+                Color c = state == "ok" ? new Color(.55f, .85f, .5f, .9f) : state == "failed" ? new Color(.95f, .4f, .32f, .9f) : new Color(.8f, .78f, .72f, .9f);
+                SiegeUi.Fill(new Rect(x, y + (row - dot) / 2f, dot, dot), c);
+                SiegeUi.Text(new Rect(x + dot + 8f * unit, y, 600f * unit, row), text, objective, 13f * unit, state == "failed" ? SiegeUi.Dim : SiegeUi.Ink);
+                y += row;
+            }
+        }
+
         // "WAVE 2/4", or in an endless siege just "WAVE 12".
         private static string WaveName() => SiegeState.TotalWaves > 0 ? $"WAVE {SiegeState.Wave}/{SiegeState.TotalWaves}" : $"WAVE {SiegeState.Wave}";
 
@@ -186,6 +209,8 @@ namespace HideoutSiege
             if (SiegeState.Phase != SiegePhase.None && SiegeState.Phase != SiegePhase.Cinematic)
             {
                 SiegeMarkers.Draw(w, h, unit);
+                SiegeMarkers.Carrier(w, h, unit);
+                DrawObjectives(unit);
                 // A siege of your own says so, above the counter.
                 string mode = SiegeLauncher.IsPractice ? "PRACTICE  ·  NOTHING AT RISK" : SiegeLauncher.IsEndless ? "ENDLESS" : null;
                 if (mode != null) SiegeUi.Text(new Rect(0, 86f * unit, w, 18f * unit), mode, label, 12f * unit, new Color(.65f, .85f, 1f, .9f));

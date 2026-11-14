@@ -24,14 +24,14 @@ Already in: sandbags, steel barricade, barbed wire, mounted gun, front door upgr
 
 Already in: closed doors and defences get charged; attackers are steered to you under SAIN; the second way in (tunnel or Emergency Wall) from wave 2; Black Division cut the power.
 
-- [ ] **Reconnaissance:** they look the hideout over before the assault.
-- [ ] **Adaptive breach points:** they pick the entrance with the weakest defences.
+- [x] **Reconnaissance:** a scout in each break.
+- [x] **Adaptive breach points:** by what the scout saw.
 - [ ] **Suppressive fire:** one group pins you down while another advances.
-- [ ] **Flashbangs** before entering rooms (higher tiers).
-- [~] **Coordinated attacks:** two groups at once from different places. Now both groups come in the same wave, but not timed together.
-- [ ] **Retreat and regroup:** survivors pull back and return with reinforcements.
-- [~] **Sabotage units:** some go for the generator, cameras or gun. Now only Black Division's power cut, which happens by itself and doesn't need anyone to reach the generator.
-- [ ] **Stolen equipment comes back:** later attackers carry gear taken from you in an earlier siege.
+- [x] **Flashbangs** through breaches (Raiders and up).
+- [x] **Coordinated attacks:** the front waits for the second way's charge.
+- [x] **Retreat and regroup.**
+- [x] **Sabotage units:** the generator and the Intelligence Center (cameras once CCTV's in).
+- [x] **Stolen equipment comes back.**
 
 ## 3. Siege events (one or two per invasion)
 
@@ -52,17 +52,17 @@ Already in: Security counts most towards the defence rating, picks the front doo
 
 ## 5. Optional objectives
 
-- [ ] **Protect the generator** for an extra reward.
-- [ ] **Stop the theft:** one runs for the stash with something valuable; kill him to get it back.
-- [ ] **Defend the Intelligence Center** from sabotage.
-- [ ] **Capture an attacker:** a wounded one surrenders and tells you about the next invasion.
-- [ ] **Recover stolen supplies:** a marked attacker carries items lost in an earlier siege. Pairs with "stolen equipment comes back".
+- [x] **Protect the generator** for an extra reward.
+- [x] **Stop the theft.**
+- [x] **Defend the Intelligence Center** (holding it tells you who leads the next attack).
+- [x] **Capture an attacker.**
+- [x] **Recover stolen supplies.**
 
 ## 6. After the siege
 
 - [x] **After-action report.** (Was: Now only on a defeat (**Hideout Overrun**: what was taken, what was wrecked, the state you're in). Missing: a report after a win, kills, ammo spent, damage taken, entrances breached, how each defence did.)
 - [x] **Damage that stays.** (Was: Now a defeat drops one station a level. Missing: blown walls, barricades and cameras staying damaged until repaired with materials.)
-- [ ] **Threat board:** past invasions, who came, where they got in, and a guess at the next one.
+- [x] **Threat board** (main menu).
 
 ## 7. Smaller additions
 

@@ -86,13 +86,14 @@ public static class SiegeLoot
 /// Nobody's hurt and nothing's wrecked. A better Security station keeps more of it safe.
 /// </summary>
 [Injectable(InjectionType.Singleton, TypePriority = OnLoadOrder.PostLoad + 52)]
-public sealed class SiegeUndefended(ItemHelper itemHelper, HandbookHelper handbook, MailSendService mail, ProfileHelper profiles, SiegeStore store, ISptLogger<SiegeUndefended> logger) : IOnLoad
+public sealed class SiegeUndefended(ItemHelper itemHelper, HandbookHelper handbook, MailSendService mail, ProfileHelper profiles, SiegeStore store, SiegeStolen stolen, ISptLogger<SiegeUndefended> logger) : IOnLoad
 {
     private static SiegeUndefended? instance;
     // When each player's raid started: if the invasion came after that, it came while they were out.
     private static readonly ConcurrentDictionary<string, long> raidStarted = new();
     // What a Decline offered, by player: their game takes these out, then says which it managed.
     private readonly ConcurrentDictionary<string, List<SiegeLoot.Candidate>> offered = new();
+    private readonly ConcurrentDictionary<string, List<Item>> offeredTrees = new();
     // Never more than this many things, however little each is worth.
     private const int MostThings = 15;
 
@@ -136,6 +137,7 @@ public sealed class SiegeUndefended(ItemHelper itemHelper, HandbookHelper handbo
             // With Vagabond you can only defend from home, so a raid while they're in is one you left it to them.
             if (!store.CameWhileAway(id, started, Vagabond)) return;
             var taken = Pick(pmc);
+            stolen.Keep(id, pmc, taken);
             SiegeLoot.Remove(pmc, taken);
             Settle(session, pmc, taken, SiegeKinds.Away);
         }
@@ -188,6 +190,8 @@ public sealed class SiegeUndefended(ItemHelper itemHelper, HandbookHelper handbo
         if (pmc is null) return new { Ids = Array.Empty<string>(), Invaded = false };
         var picked = Pick(pmc);
         offered[session] = picked;
+        // What each is, with what's on it, for keeping the guns once they're gone.
+        offeredTrees[session] = pmc.Inventory!.Items!.Where(i => picked.Any(p => p.Ids.Contains(i.Id.ToString()))).ToList();
         return new { Ids = picked.Select(p => p.Item.Id.ToString()).ToList(), Invaded = true };
     }
 
@@ -198,7 +202,10 @@ public sealed class SiegeUndefended(ItemHelper itemHelper, HandbookHelper handbo
         var gone = new HashSet<string>(removed ?? []);
         var pmc = profiles.GetPmcProfile(new MongoId(session));
         if (pmc is null) return;
-        Settle(new MongoId(session), pmc, picked.Where(p => gone.Contains(p.Item.Id.ToString())).ToList(), SiegeKinds.Declined);
+        var taken = picked.Where(p => gone.Contains(p.Item.Id.ToString())).ToList();
+        // The game's taken them out of the stash already: what they were is in what was offered.
+        stolen.KeepTrees(session, taken, offeredTrees.TryRemove(session, out var trees) ? trees : null);
+        Settle(new MongoId(session), pmc, taken, SiegeKinds.Declined);
     }
 }
 

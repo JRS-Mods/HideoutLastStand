@@ -27,7 +27,7 @@ namespace HideoutSiege
         internal static ConfigEntry<int> MaxAlive, MorePerPlayer;
         internal static ConfigEntry<KeyCode> LeaveKey, AllowKey, DeclineKey;
         internal static ConfigEntry<bool> TriggerNow;
-        internal static ConfigEntry<bool> ShowCountdown, KillCounter, BreachMarkers, VaryPrep, Reinforcements, SiegeEvents;
+        internal static ConfigEntry<bool> ShowCountdown, KillCounter, BreachMarkers, VaryPrep, Reinforcements, SiegeEvents, SmarterAttackers, Objectives;
         internal static ConfigEntry<SiegeDifficulty> Difficulty;
         private void Awake()
         {
@@ -46,6 +46,8 @@ namespace HideoutSiege
             Difficulty = Config.Bind("Siege", "Difficulty", SiegeDifficulty.Normal, "Easy: smaller waves of steadier shots, and they take a little less if they win. Hard: bigger waves of better shots, and they take more. Hardcore: bigger still, their best, and more taken again. The host's setting counts.");
             VaryPrep = Config.Bind("Siege", "Preparation time varies", true, "Some invasions catch you less ready: the time to prepare is anywhere from half the setting to all of it (never under 15 seconds).");
             SiegeEvents = Config.Bind("Siege", "Siege events", true, "One or two of these each invasion: smoke from the damaged ventilation, a power surge that trips the breaker, a few of them getting in with no warning, or the tunnel wall caving in. The host's setting counts.");
+            Objectives = Config.Bind("Siege", "Objectives", true, "Things worth doing beyond holding out, paid by message if you hold: keep the generator running, keep them out of the Intelligence Center, stop the thief, take a prisoner, and get a stolen gun back. The host's setting counts.");
+            SmarterAttackers = Config.Bind("Siege", "Smarter attackers", true, "Flashbangs through what they blow, both ways in at once, a scout who tells them which way you're weaker, a saboteur for the generator, and falling back to regroup. The host's setting counts.");
             Reinforcements = Config.Bind("Siege", "Reinforcements", true, "From the second wave, now and then more of them turn up once a wave's half down.");
             ShowCountdown = Config.Bind("HUD", "Wave countdown", true, "Show how long until the door blows and until the next wave. Off, you only see that one's coming.");
             KillCounter = Config.Bind("HUD", "Kill counter", true, "Show how many they've lost, and how many of those were yours.");
@@ -102,6 +104,7 @@ namespace HideoutSiege
             SiegeAsk.Update();
             SiegeAfterAction.Update();
             SiegeSmoke.Update();
+            SiegeFlashes.Update();
         }
 
         private void OnGUI()

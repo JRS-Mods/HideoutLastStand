@@ -46,6 +46,15 @@ public sealed class SiegeProfileState
     public int EndlessBest { get; set; }
     // What sieges have broken that isn't repaired yet.
     public List<SiegeDamage> Damage { get; set; } = [];
+    // Guns they've taken, oldest first: one comes back on an attacker's back each siege.
+    public List<SiegeStolenGun> Stolen { get; set; } = [];
+    // The next invasion's roll, made when it's scheduled, so it can be learned ahead; and the roll you know about.
+    public int NextSeed { get; set; }
+    public int KnownSeed { get; set; }
+    // The thief got away: what he took comes out of the stash once the raid's settled.
+    public bool PendingTheft { get; set; }
+    // The last sieges, newest last, for the threat board.
+    public List<SiegeRecord> History { get; set; } = [];
 }
 
 public sealed class SiegeTaken
@@ -88,6 +97,12 @@ public record SiegeResultData : IRequestData
     public int Tier { get; init; }
     public int Waves { get; init; }
     public int Kills { get; init; }
+    // The objectives met ("generator", "intel", "theft", "prisoner", "recovered"), whether the thief got away, who led
+    // the last wave and how often they got in.
+    public List<string>? Objectives { get; init; }
+    public bool Theft { get; init; }
+    public string? Leader { get; init; }
+    public int Breaches { get; init; }
     // 0 Easy, 1 Normal, 2 Hard, 3 Hardcore (an older game doesn't say: Normal).
     public int Difficulty { get; init; } = 1;
 }
@@ -173,6 +188,40 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
         }
     }
 
+    private int NewSeed() => random.GetInt(1, int.MaxValue - 1);
+
+    /// <summary>You've learned who leads the next attack.</summary>
+    public void LearnNext(string id)
+    {
+        lock (gate)
+        {
+            var s = Get(id);
+            if (s.NextSeed == 0) s.NextSeed = NewSeed();
+            s.KnownSeed = s.NextSeed;
+            Save();
+        }
+    }
+
+    /// <summary>Sets whether the thief's haul is waiting to be taken; says whether it was.</summary>
+    public bool SetPendingTheft(string id, bool pending)
+    {
+        lock (gate)
+        {
+            var s = Get(id);
+            bool was = s.PendingTheft;
+            s.PendingTheft = pending;
+            if (was != pending) Save();
+            return was;
+        }
+    }
+
+    private void Record(SiegeProfileState s, SiegeRecord record)
+    {
+        record.When = Now;
+        s.History.Add(record);
+        while (s.History.Count > 30) s.History.RemoveAt(0);
+    }
+
     private long NextGap()
     {
         var (min, max) = Hours();
@@ -184,7 +233,8 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
         lock (gate)
         {
             var s = Get(id);
-            return new { Invaded = Now >= s.NextInvasion, s.NextInvasion, Now, s.Wins, s.Losses, s.EndlessBest, Defeat = s.LastDefeat is { Seen: false } ? s.LastDefeat : null };
+            if (s.NextSeed == 0) { s.NextSeed = NewSeed(); Save(); }
+            return new { Invaded = Now >= s.NextInvasion, s.NextInvasion, Now, s.Wins, s.Losses, s.EndlessBest, s.NextSeed, Known = s.KnownSeed == s.NextSeed, History = s.History.TakeLast(10).ToList(), Defeat = s.LastDefeat is { Seen: false } ? s.LastDefeat : null };
         }
     }
 
@@ -237,6 +287,8 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
             s.LastDefeat = report;
             s.Losses++;
             s.NextInvasion = Now + NextGap();
+            s.NextSeed = NewSeed();
+            Record(s, new SiegeRecord { Result = report.Kind, Tier = s.LastTier });
             Save();
         }
     }
@@ -267,9 +319,36 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
                 s.Losses++;
                 s.NextInvasion = Now + (long)(Config.HoursAfterDefeat * 3600);
             }
+            s.NextSeed = NewSeed();
+            Record(s, new SiegeRecord { Result = result.Victory ? "held" : "lost", Tier = result.Tier, Waves = result.Waves, Kills = result.Kills, Breaches = result.Breaches, Leader = result.Leader ?? "", Objectives = result.Objectives ?? [] });
             Save();
         }
         logger.Info($"Hideout Last Stand: {(result.Victory ? "defended" : "lost")} at tier {result.Tier}, wave {result.Waves}, {result.Kills} kills.");
+    }
+
+    public void AddStolen(string id, List<SiegeStolenGun> guns, int most)
+    {
+        lock (gate)
+        {
+            var s = Get(id);
+            s.Stolen.AddRange(guns);
+            while (s.Stolen.Count > most) s.Stolen.RemoveAt(0);
+            Save();
+        }
+    }
+
+    /// <summary>The oldest gun they've kept, now on its way back into a siege.</summary>
+    public SiegeStolenGun? TakeStolen(string id)
+    {
+        lock (gate)
+        {
+            var s = Get(id);
+            if (s.Stolen.Count == 0) return null;
+            var gun = s.Stolen[0];
+            s.Stolen.RemoveAt(0);
+            Save();
+            return gun;
+        }
     }
 
     public List<SiegeDamage> Damage(string id)
@@ -333,7 +412,7 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
 }
 
 [Injectable]
-public sealed class SiegeRouter(JsonUtil json, SiegeStore store, SiegeRackGear gear, SiegeOwners owners, SiegeUndefended undefended) : StaticRouter(json,
+public sealed class SiegeRouter(JsonUtil json, SiegeStore store, SiegeRackGear gear, SiegeOwners owners, SiegeUndefended undefended, SiegeObjectives objectives) : StaticRouter(json,
 [
     new RouteAction<SiegeEmptyData>(SiegeIds.RouteDecline, (_, _, session, _, _) => new ValueTask<string>(JsonSerializer.Serialize(undefended.Offer(session.ToString())))),
     new RouteAction<SiegeDeclineData>(SiegeIds.RouteDeclined, (_, data, session, _, _) =>
@@ -390,6 +469,7 @@ public sealed class SiegeRouter(JsonUtil json, SiegeStore store, SiegeRackGear g
                 {
                     store.Finish(new MongoId(owner), data);
                     gear.Settle(owner, data.Victory);
+                    objectives.Settle(new MongoId(owner), data);
                 }
             }
         }
