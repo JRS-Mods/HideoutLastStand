@@ -129,7 +129,8 @@ namespace HideoutSiege
 
         internal static void ReceivedDoor(bool blast, UnityEngine.Vector3 at, bool held = false)
         {
-            if (held) SiegeBreach.Held(at);
+            if (held && (at - SiegeBreach.FrontCharge).sqrMagnitude < 1f) SiegeBreach.Held(at);
+            else if (held) SiegeBreach.LockHeld(at);
             else if (blast) SiegeBreach.Blast(at);
             else SiegeBreach.Plant(at);
         }

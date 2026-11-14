@@ -214,6 +214,9 @@ namespace HideoutSiege
             return sparkLook;
         }
 
+        /// <summary>The broken bits' look, for rubble that stays.</summary>
+        internal static Material Rubble() => ChunkLook();
+
         private static Material ChunkLook()
         {
             if (chunkLook == null) chunkLook = new Material(Shader.Find("Standard") ?? Shader.Find("Sprites/Default")) { name = "Hideout Siege debris", color = new Color(.3f, .29f, .27f) };

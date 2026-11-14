@@ -60,11 +60,57 @@ namespace HideoutSiege
             List<Transform> all;
             try { all = (Api()?.GetMethod("DecorOf")?.Invoke(null, new object[] { key }) as List<Transform>)?.Where(t => t != null).ToList() ?? new List<Transform>(); }
             catch (Exception) { return new List<Transform>(); }
+            // Blown up in an earlier siege and not rebuilt: it isn't there.
+            var broken = HideoutCopy.Damage().Where(d => d.Kind == "defence").Select(d => d.At).ToList();
+            foreach (var t in all.Where(t => broken.Any(b => (b - t.position).sqrMagnitude < .6f * .6f)).ToList())
+            {
+                t.gameObject.SetActive(false);
+                all.Remove(t);
+                Plugin.Log.LogInfo($"[siege] Your {key} at {t.position:F1} was blown up and hasn't been rebuilt: it isn't there.");
+            }
+            // Defence points: each piece costs some, and what's over sits out.
+            int points = HideoutCopy.Points;
+            if (points > 0)
+            {
+                // The mounted gun comes out of them first: it's the one you'd choose.
+                if (!gunCounted)
+                {
+                    gunCounted = true;
+                    bool gun = false;
+                    try { gun = SiegeGun.Allowed && ((Api()?.GetMethod("DecorOf")?.Invoke(null, new object[] { SiegeGun.DecorKey }) as List<Transform>)?.Any(t => t != null) ?? false); }
+                    catch (Exception) { }
+                    if (gun) spent += Cost(SiegeGun.DecorKey);
+                }
+                int cost = Cost(key);
+                var kept = new List<Transform>();
+                foreach (var t in all)
+                {
+                    if (spent + cost <= points && kept.Count < limit) { kept.Add(t); spent += cost; }
+                    else t.gameObject.SetActive(false);
+                }
+                if (kept.Count < all.Count) Plugin.Log.LogInfo($"[siege] {all.Count - kept.Count} of your {key} are over your {points} defence points: they sit this one out.");
+                return kept;
+            }
             if (all.Count <= limit) return all;
             for (int i = limit; i < all.Count; i++) all[i].gameObject.SetActive(false);
             Plugin.Log.LogInfo($"[siege] {all.Count} {key} placed, but a hideout can only have {limit}: the rest sit this one out.");
             return all.Take(limit).ToList();
         }
+
+        // Defence points spent so far this siege, and what each kind costs.
+        private static int spent;
+
+        internal static int Cost(string key)
+        {
+            switch (key)
+            {
+                case SiegeSteel.DecorKey: return 3;
+                case SiegeGun.DecorKey: return 8;
+                default: return 1;
+            }
+        }
+
+        private static bool gunCounted;
 
         private const float FromDoors = 1.3f;
 
@@ -106,7 +152,12 @@ namespace HideoutSiege
             if (thing != null && !blockers.Contains(thing)) blockers.Add(thing);
         }
 
-        internal static void Reset() => blockers.Clear();
+        internal static void Reset()
+        {
+            blockers.Clear();
+            spent = 0;
+            gunCounted = false;
+        }
 
         /// <summary>The ones still standing.</summary>
         internal static List<Transform> Standing() => blockers.Where(b => b != null && b.gameObject.activeInHierarchy).ToList();

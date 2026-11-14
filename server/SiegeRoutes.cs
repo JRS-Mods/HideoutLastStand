@@ -44,6 +44,8 @@ public sealed class SiegeProfileState
     public SiegeDefeatReport? LastDefeat { get; set; }
     // The most waves held in an endless siege.
     public int EndlessBest { get; set; }
+    // What sieges have broken that isn't repaired yet.
+    public List<SiegeDamage> Damage { get; set; } = [];
 }
 
 public sealed class SiegeTaken
@@ -268,6 +270,36 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
             Save();
         }
         logger.Info($"Hideout Last Stand: {(result.Victory ? "defended" : "lost")} at tier {result.Tier}, wave {result.Waves}, {result.Kills} kills.");
+    }
+
+    public List<SiegeDamage> Damage(string id)
+    {
+        lock (gate) return Get(id).Damage.ToList();
+    }
+
+    public void SetDamage(string id, List<SiegeDamage> damage)
+    {
+        lock (gate)
+        {
+            Get(id).Damage = damage.ToList();
+            Save();
+        }
+    }
+
+    /// <summary>What a siege broke: the front door and a wall once each, every defence they blew up.</summary>
+    public void AddDamage(string id, List<SiegeDamage> broke)
+    {
+        lock (gate)
+        {
+            var s = Get(id);
+            foreach (var d in broke)
+            {
+                if (d.Kind is "frontdoor" or "wall" && s.Damage.Any(x => x.Kind == d.Kind && Math.Abs(x.X - d.X) + Math.Abs(x.Z - d.Z) < 1)) continue;
+                if (d.Kind is "frontdoor" or "wall" or "defence") s.Damage.Add(d);
+            }
+            Save();
+            logger.Info($"Hideout Last Stand: the siege broke {broke.Count} things; {s.Damage.Count} to repair.");
+        }
     }
 
     /// <summary>An endless siege is over, with this many waves held: kept if it's the best yet.</summary>

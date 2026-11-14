@@ -44,11 +44,11 @@ Already in: closed doors and defences get charged; attackers are steered to you 
 
 Already in: Security counts most towards the defence rating, picks the front door, lowers what's taken on a defeat, unlocks the mounted gun (2+) and the door upgrades (2 and 3).
 
-- [ ] **Unlocks by Security level:**
+- [~] **Unlocks by Security level:** built at the Security station. Done: alarm, reinforced locks, extra barricades, gun overhaul, advanced breach detection. Listed but locked: CCTV, motion sensors, shutters, emergency power.
   - Level 1: basic alarms, reinforced locks, more barricades
   - Level 2: CCTV, better mounted gun, motion sensors
   - Level 3: shutters, emergency power, advanced breach detection
-- [ ] **Defence budget:** points by Security level in place of the fixed limit per type (for example sandbags 1, steel 3, camera 2, mounted gun 8).
+- [x] **Defence budget:** (enforced in the siege; Hideout Interiors' panel still shows each kind's own limit) points by Security level in place of the fixed limit per type (for example sandbags 1, steel 3, camera 2, mounted gun 8).
 
 ## 5. Optional objectives
 
@@ -60,8 +60,8 @@ Already in: Security counts most towards the defence rating, picks the front doo
 
 ## 6. After the siege
 
-- [~] **After-action report.** Now only on a defeat (**Hideout Overrun**: what was taken, what was wrecked, the state you're in). Missing: a report after a win, kills, ammo spent, damage taken, entrances breached, how each defence did.
-- [~] **Damage that stays.** Now a defeat drops one station a level. Missing: blown walls, barricades and cameras staying damaged until repaired with materials.
+- [x] **After-action report.** (Was: Now only on a defeat (**Hideout Overrun**: what was taken, what was wrecked, the state you're in). Missing: a report after a win, kills, ammo spent, damage taken, entrances breached, how each defence did.)
+- [x] **Damage that stays.** (Was: Now a defeat drops one station a level. Missing: blown walls, barricades and cameras staying damaged until repaired with materials.)
 - [ ] **Threat board:** past invasions, who came, where they got in, and a guess at the next one.
 
 ## 7. Smaller additions

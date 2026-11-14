@@ -137,6 +137,20 @@ namespace HideoutSiege
         /// <summary>How many of the front door's upgrades the hideout has (the host's, in co-op).</summary>
         internal static int DoorLevel => Copies().TryGetValue(DoorKey, out string level) && int.TryParse(level, out int n) ? n : 0;
 
+        // The siege's Security unlocks the hideout has, what earlier sieges broke and nobody's repaired, and its defence points.
+        private const string UnlocksKey = "Hideout Siege unlocks", DamageKey = "Hideout Siege damage", PointsKey = "Hideout Siege points";
+
+        internal static bool Unlocked(string id) => Copies().TryGetValue(UnlocksKey, out string all) && all.Split(',').Contains(id);
+
+        internal static List<SiegeDamagePart> Damage()
+        {
+            try { return Copies().TryGetValue(DamageKey, out string json) ? Newtonsoft.Json.JsonConvert.DeserializeObject<List<SiegeDamagePart>>(json) ?? new List<SiegeDamagePart>() : new List<SiegeDamagePart>(); }
+            catch (Exception) { return new List<SiegeDamagePart>(); }
+        }
+
+        /// <summary>Defence points, or 0 from a host whose siege is older than this (no budget then: each kind's own limit).</summary>
+        internal static int Points => Copies().TryGetValue(PointsKey, out string p) && int.TryParse(p, out int n) ? n : 0;
+
         /// <summary>
         /// This invasion's roll of the dice, the host's in co-op, so every game makes the same choices from it (which room
         /// they tunnel to). Null from a host whose siege is older than this.
@@ -164,7 +178,11 @@ namespace HideoutSiege
         internal static Dictionary<string, string> Snapshot(bool useRoll)
         {
             var copies = new Dictionary<string, string>();
-            copies[DoorKey] = SiegeDoorUpgrades.Level().ToString();
+            var built = SiegeDoorUpgrades.ForSiege();
+            copies[DoorKey] = built.Door.ToString();
+            copies[UnlocksKey] = string.Join(",", built.Unlocks);
+            copies[DamageKey] = Newtonsoft.Json.JsonConvert.SerializeObject(built.Damage);
+            copies[PointsKey] = built.Points.ToString();
             copies[SeedKey] = (NextRoll ?? new System.Random().Next(1, int.MaxValue)).ToString();
             if (useRoll) NextRoll = null;
             foreach (var copier in Copiers)

@@ -292,6 +292,8 @@ namespace HideoutSiege
 
         internal static void DefeatSeen() => Fire(SiegeIds.RouteDefeatSeen, "{}");
 
+        internal static void Damage(List<SiegeDamagePart> broke) => Fire(SiegeIds.RouteDamage, JsonConvert.SerializeObject(new { Damage = broke }));
+
         internal static void Report(bool victory, int tier, int waves, int kills)
         {
             Fire(SiegeIds.RouteResult, JsonConvert.SerializeObject(new SiegeResult { Victory = victory, Tier = tier, Waves = waves, Kills = kills, Difficulty = (int)SiegeModes.Current }));

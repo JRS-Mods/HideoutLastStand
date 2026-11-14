@@ -19,11 +19,16 @@ namespace HideoutSiege
     {
         // Left to itself it's a deterrent, not a wave-clearer: slow to swing and settle, short bursts that scatter, and a box
         // that runs dry partway through a wave. Someone on it does far better.
-        private const float Range = 24f, TurnSpeed = 55f, AimedWithin = 2.5f, Spread = 1.8f, ShotGap = .1f, BurstPause = 1.3f, Settle = 1f;
+        private const float TurnSpeed = 55f, AimedWithin = 2.5f, Spread = 1.8f, ShotGap = .1f, BurstPause = 1.3f;
+        // The Security station's overhaul: further, more rounds, and quicker to settle on a target.
+        private static bool Overhauled => HideoutCopy.Unlocked(SiegeUnlocks.GunOverhaul);
+        private static float Range => Overhauled ? 32f : 24f;
+        private static float Settle => Overhauled ? .5f : 1f;
+        private static int PerWave => Overhauled ? 60 : 30;
         // It keeps on one attacker while it can see any of them, or saw them less than Memory ago (someone ducking behind cover
         // for a moment), so the nearest changing hands or a peek doesn't start the settling over.
         private const float LookEvery = .2f, ReturnAfter = 2.5f, MostPitch = 25f, Memory = 1.2f;
-        private const int Burst = 4, PerWave = 30;
+        private const int Burst = 4;
 
         private static SiegeTurret current;
         private StationaryWeapon gun;

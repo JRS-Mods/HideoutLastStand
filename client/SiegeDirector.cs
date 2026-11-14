@@ -314,6 +314,7 @@ namespace HideoutSiege
 
             SiegeBreach.Blow();
             SiegeMarkers.Breach(SiegeBreach.FrontCharge, "FRONT DOOR");
+            Broke("frontdoor", "Front door", SiegeBreach.FrontCharge);
             if (gateCharged)
             {
                 SiegeBreach.Blast(SiegeEntries.GateCharge);
@@ -344,6 +345,12 @@ namespace HideoutSiege
                 // The next wave comes in during the break rather than the fight, and waits up the stairs.
                 var order = OrderFor(waves[i]);
                 PlanSecondEntry(i, order.Count);
+                // Advanced breach detection: where this wave's coming in, before it does.
+                if (HideoutCopy.Unlocked(SiegeUnlocks.Detection))
+                {
+                    string way = second == Second.Tunnel ? "THE FRONT DOOR AND THROUGH A WALL" : second == Second.Emergency ? "THE FRONT DOOR AND THE EMERGENCY WALL" : "THE FRONT DOOR";
+                    SiegeState.Announce("NEXT WAVE: " + way, 4f);
+                }
                 var comingIn = StartCoroutine(Stage(order, SiegeState.CountdownUntil, .5f));
                 while (Time.time < SiegeState.CountdownUntil && !finished)
                 {
@@ -375,6 +382,51 @@ namespace HideoutSiege
         private bool endless;
         // For the after-action report.
         private int defencesLost, doorsBlown;
+
+        // The intrusion alarm: a sensor on each doorway (the front door, the Emergency Wall and your inner doors). The first
+        // of them through one sets it off: the alarm, and a marker on it. Each doorway once a wave, and not all at once.
+        private readonly HashSet<string> tripped = new HashSet<string>();
+        private float nextSensor, nextTrip;
+        private int sensorWave;
+
+        private void Sensors()
+        {
+            if (Time.time < nextSensor) return;
+            nextSensor = Time.time + .25f;
+            if (sensorWave != SiegeState.Wave) { sensorWave = SiegeState.Wave; tripped.Clear(); }
+            var doors = new List<(string Name, Vector3 At)> { ("FRONT DOOR", SiegeBreach.Doorway) };
+            if (emergencyCentre != Vector3.zero) doors.Add(("EMERGENCY WALL", emergencyCentre));
+            foreach (var (door, centre) in SiegeBreach.InnerDoors()) doors.Add(("DOOR", centre));
+            foreach (var bot in attackers)
+            {
+                if (bot == null || bot.IsDead || Waiting.Contains(bot)) continue;
+                foreach (var (name, at) in doors)
+                {
+                    string key = name + at.ToString("F0");
+                    if (tripped.Contains(key) || Flat(bot.Position - at).sqrMagnitude > 1.2f * 1.2f || Mathf.Abs(bot.Position.y - at.y) > 2f) continue;
+                    if (Time.time < nextTrip) return;
+                    tripped.Add(key);
+                    nextTrip = Time.time + 2f;
+                    SiegeSounds.Play("beep");
+                    SiegeMarkers.Breach(at, "ALARM: " + name);
+                    Plugin.Log.LogInfo($"[siege] The intrusion alarm: one of them through the {name.ToLowerInvariant()} at {at:F1}.");
+                    return;
+                }
+            }
+        }
+        private readonly HashSet<EFT.Interactive.Door> heldLocks = new HashSet<EFT.Interactive.Door>();
+        // What this siege broke, for the server to keep until it's repaired.
+        private readonly List<SiegeDamagePart> broke = new List<SiegeDamagePart>();
+
+        private void Broke(string kind, string name, Vector3 at) => broke.Add(new SiegeDamagePart { Kind = kind, Name = name, X = at.x, Y = at.y, Z = at.z });
+
+        // Said once, as it ends: never for a practice.
+        private void ReportDamage()
+        {
+            if (SiegeLauncher.Mode == SiegeLauncher.Practice || broke.Count == 0) return;
+            SiegeBackend.Damage(broke);
+            Plugin.Log.LogInfo($"[siege] This siege broke {broke.Count} things: " + string.Join(", ", broke.Select(b => b.Name)));
+        }
         private int scheduled;
 
         // Past the siege's own waves: its last mixed wave again, a fifth bigger each time, and every fourth its last wave
@@ -562,6 +614,7 @@ namespace HideoutSiege
                 if (finished) yield break;
                 SiegeBreach.Blast(at);
                 Net.SendDoor(true, at);
+                Broke("wall", "Wall", at);
                 yield return new WaitForSeconds(DoorClearsAfter);
             }
             Vector3 inside = NavMesh.SamplePosition(SiegeEntries.TunnelInside, out var hit, 2f, NavMesh.AllAreas) ? hit.position : SiegeEntries.TunnelInside;
@@ -657,6 +710,7 @@ namespace HideoutSiege
                 SiegeBreach.Blast(at);
                 Net.SendDoor(true, at);
                 emergencyBlown = true;
+                Broke("wall", "Emergency Wall", at);
                 yield return new WaitForSeconds(DoorClearsAfter);
                 breachInProgress = false;
             }
@@ -932,6 +986,7 @@ namespace HideoutSiege
                 if (remaining == 0) yield break;
                 if (Time.time >= nextRetarget) { nextRetarget = Time.time + RetargetEvery; Retarget(); }
                 if (Time.time >= nextDoorCheck) { nextDoorCheck = Time.time + DoorCheckEvery; CheckDoors(); CheckDefences(); CheckStuck(); }
+                if (HideoutCopy.Unlocked(SiegeUnlocks.Alarm)) Sensors();
                 if (!Defenders().Any()) { Defeat(); yield break; }
                 yield return new WaitForSeconds(.5f);
             }
@@ -1256,6 +1311,7 @@ namespace HideoutSiege
                 var breacher = alive.Where(b => !SiegePush.Sees(b)).OrderBy(b => (b.Position - centre).sqrMagnitude).FirstOrDefault();
                 if (breacher == null) return;
                 Plugin.Log.LogInfo($"[siege] {way.transform.parent?.name ?? way.name} is in the way: sending someone to breach it.");
+                if (HideoutCopy.Unlocked(SiegeUnlocks.Detection)) SiegeMarkers.Breach(centre, "HEADING FOR A DOOR");
                 StartCoroutine(BreachInnerDoor(way, centre, breacher, side));
                 return;
             }
@@ -1363,6 +1419,7 @@ namespace HideoutSiege
                 var breacher = alive.Where(b => !SiegePush.Sees(b)).OrderBy(b => (b.Position - wall.position).sqrMagnitude).FirstOrDefault();
                 if (breacher == null) return;
                 Plugin.Log.LogInfo($"[siege] Your {SiegeDecor.Kind(wall)} at {wall.position:F1} has them shut out: sending someone to blow it.");
+                if (HideoutCopy.Unlocked(SiegeUnlocks.Detection)) SiegeMarkers.Breach(wall.position, "HEADING FOR YOUR " + SiegeDecor.Kind(wall).ToUpperInvariant());
                 StartCoroutine(BreachDefence(wall, breacher, end));
                 return;
             }
@@ -1432,6 +1489,7 @@ namespace HideoutSiege
                 SiegeBreach.Blast(at);
                 Net.SendDoor(true, at);
                 SiegeState.Set("defencesLost", (++defencesLost).ToString());
+                if (wall != null) Broke("defence", SiegeDecor.Kind(wall), wall.position);
             }
             EndBreach(bot);
         }
@@ -1501,6 +1559,20 @@ namespace HideoutSiege
                 }
             }
             while (Time.time < blowsAt) yield return null;
+            // Reinforced locks hold the first charge: another goes on, and the door comes down with that one.
+            if (HideoutCopy.Unlocked(SiegeUnlocks.Locks) && !finished && heldLocks.Add(door))
+            {
+                SiegeBreach.LockHeld(at);
+                Net.SendDoor(true, at, true);
+                SiegeState.Announce("THE LOCKS HELD", 3f);
+                Net.Broadcast();
+                Plugin.Log.LogInfo($"[siege] {door.name}'s reinforced locks held: another charge.");
+                yield return new WaitForSeconds(2f);
+                if (finished || !SiegeBreach.IsShut(door)) { EndBreach(bot); yield break; }
+                PlantAt(at);
+                yield return new WaitForSeconds(InnerFuse);
+                if (finished) { EndBreach(bot); yield break; }
+            }
             SiegeBreach.Blast(at);
             Net.SendDoor(true, at);
             Plugin.Log.LogInfo($"[siege] {door.name} at {centre:F1} is blown.");
@@ -1626,6 +1698,7 @@ namespace HideoutSiege
                 : "Loot them: what you put in your stash or a bag from your racks is kept", 10f);
             Net.Broadcast();
             SiegeBackend.Report(true, SiegeState.Tier, held, SiegeState.Kills);
+            ReportDamage();
             StartCoroutine(LeaveAfterLooting());
         }
 
@@ -1648,6 +1721,7 @@ namespace HideoutSiege
             SiegeState.Announce("HIDEOUT OVERRUN", 4f);
             Net.Broadcast();
             SiegeBackend.Report(false, SiegeState.Tier, SiegeState.Wave, SiegeState.Kills);
+            ReportDamage();
             StartCoroutine(LeaveDead());
         }
     }

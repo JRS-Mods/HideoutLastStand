@@ -26,6 +26,14 @@ namespace HideoutSiege.Server;
 public sealed record DoorUpgrade(string Id, string Name, string Description, int Security, (string Template, int Count)[] Cost, long Seconds)
 {
     public MongoId Key => new(Id);
+    // Where it's built: the front door, the Security station, or a repair where the damage is.
+    public string Place { get; init; } = "door";
+    // One that has to be built first.
+    public string? After { get; init; }
+    // For a repair: the kind of damage it puts right.
+    public string? Repairs { get; init; }
+    // Listed, but not buildable yet: what it does isn't in this version.
+    public bool Soon { get; init; }
 }
 
 /// <summary>
@@ -118,19 +126,23 @@ public sealed class DoorUpgradePatch : AbstractPatch
     private static InventoryHelper? inventory;
     private static PaymentHelper? payments;
     private static ISptLogger<DoorUpgradePatch>? log;
+    private static SiegeStore? store;
 
-    public DoorUpgradePatch(EventOutputHolder eventOutputs, HttpResponseUtil http, InventoryHelper inventoryHelper, PaymentHelper paymentHelper, ISptLogger<DoorUpgradePatch> logger)
-    { outputs = eventOutputs; responses = http; inventory = inventoryHelper; payments = paymentHelper; log = logger; }
+    public DoorUpgradePatch(EventOutputHolder eventOutputs, HttpResponseUtil http, InventoryHelper inventoryHelper, PaymentHelper paymentHelper, SiegeStore siegeStore, ISptLogger<DoorUpgradePatch> logger)
+    { outputs = eventOutputs; responses = http; inventory = inventoryHelper; payments = paymentHelper; store = siegeStore; log = logger; }
 
     protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(HideoutController), nameof(HideoutController.ImproveArea));
 
     [PatchPrefix]
     public static bool Prefix(MongoId sessionId, PmcData pmcData, HideoutImproveAreaRequestData request, ref ItemEventRouterResponse __result)
     {
-        DoorUpgrade? upgrade = DoorUpgrades.Find(request.AreaId);
+        DoorUpgrade? upgrade = SiegeProjects.Find(request.AreaId);
         if (upgrade == null || outputs == null || responses == null || inventory == null || payments == null) return true;
         ItemEventRouterResponse output = outputs.GetOutput(sessionId);
-        string? refused = Refusal(pmcData, upgrade, request.Items ?? new List<HideoutItem>());
+        var damage = store?.Damage(sessionId.ToString()) ?? [];
+        // A repair finished since: done with, so it can be started again.
+        if (SiegeProjects.Settle(pmcData, damage)) store?.SetDamage(sessionId.ToString(), damage);
+        string? refused = Refusal(pmcData, upgrade, request.Items ?? new List<HideoutItem>(), damage);
         if (refused != null)
         {
             log?.Warning($"[HideoutSiege] Didn't start the {upgrade.Name.ToLowerInvariant()}: {refused}.");
@@ -157,21 +169,22 @@ public sealed class DoorUpgradePatch : AbstractPatch
         return false;
     }
 
-    private static string? Refusal(PmcData pmc, DoorUpgrade upgrade, List<HideoutItem> handed)
+    private static string? Refusal(PmcData pmc, DoorUpgrade upgrade, List<HideoutItem> handed, List<SiegeDamage> damage)
     {
         if (DoorUpgrades.Progress(pmc, upgrade) != null) return DoorUpgrades.Built(pmc, upgrade) ? "it's already built" : "it's already being built";
-        string? locked = DoorUpgrades.Locked(pmc, upgrade);
+        string? locked = SiegeProjects.Locked(pmc, upgrade, damage);
         if (locked != null) return locked;
+        var cost = SiegeProjects.Cost(upgrade, damage);
         var given = new Dictionary<MongoId, double>();
         foreach (HideoutItem h in handed)
         {
             Item? item = pmc.Inventory?.Items?.FirstOrDefault(i => i.Id == h.Id);
             if (item == null) return "an item you chose is gone";
-            if (upgrade.Cost.All(c => new MongoId(c.Template) != item.Template)) return $"{item.Template} isn't part of its cost";
+            if (cost.All(c => new MongoId(c.Template) != item.Template)) return $"{item.Template} isn't part of its cost";
             double count = payments!.IsMoneyTpl(item.Template) ? h.Count ?? 0 : item.Upd?.StackObjectsCount ?? 1;
             given[item.Template] = given.GetValueOrDefault(item.Template) + count;
         }
-        foreach (var (template, count) in upgrade.Cost)
+        foreach (var (template, count) in cost)
             if (given.GetValueOrDefault(new MongoId(template)) < count) return $"not enough of {template} handed over";
         return null;
     }

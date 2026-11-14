@@ -389,6 +389,28 @@ namespace HideoutSiege
             Stun(at);
         }
 
+        /// <summary>
+        /// An inner door with reinforced locks holds the first charge: the blast and the noise, its charge gone, but the door
+        /// still shut. The next one brings it down.
+        /// </summary>
+        internal static void LockHeld(Vector3 at)
+        {
+            var door = DoorAt(at);
+            if (door != null && charges.TryGetValue(door, out var charge))
+            {
+                if (charge != null) Object.Destroy(charge);
+                charges.Remove(door);
+            }
+            try
+            {
+                if (Singleton<Systems.Effects.Effects>.Instantiated) Singleton<Systems.Effects.Effects>.Instance.EmitGrenade("Grenade_new", at, Vector3.up);
+            }
+            catch (Exception e) { Plugin.Log.LogWarning("[siege] " + e.Message); }
+            SiegeSounds.Play("breach");
+            Plugin.Instance.StartCoroutine(SiegeLights.Flash(at));
+            Stun(at);
+        }
+
         internal static void Blast(Vector3 at)
         {
             // The tunnel's wall isn't a door. A door within reach of its charge would be taken for it, and if that door had
