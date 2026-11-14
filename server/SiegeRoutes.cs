@@ -42,6 +42,8 @@ public sealed class SiegeProfileState
     public int LastDifficulty { get; set; } = 1;
     // The last defeat, for the screen that says what they took: kept until the game's shown it.
     public SiegeDefeatReport? LastDefeat { get; set; }
+    // The most waves held in an endless siege.
+    public int EndlessBest { get; set; }
 }
 
 public sealed class SiegeTaken
@@ -180,7 +182,7 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
         lock (gate)
         {
             var s = Get(id);
-            return new { Invaded = Now >= s.NextInvasion, s.NextInvasion, Now, s.Wins, s.Losses, Defeat = s.LastDefeat is { Seen: false } ? s.LastDefeat : null };
+            return new { Invaded = Now >= s.NextInvasion, s.NextInvasion, Now, s.Wins, s.Losses, s.EndlessBest, Defeat = s.LastDefeat is { Seen: false } ? s.LastDefeat : null };
         }
     }
 
@@ -268,6 +270,19 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
         logger.Info($"Hideout Last Stand: {(result.Victory ? "defended" : "lost")} at tier {result.Tier}, wave {result.Waves}, {result.Kills} kills.");
     }
 
+    /// <summary>An endless siege is over, with this many waves held: kept if it's the best yet.</summary>
+    public void EndlessOver(string id, int held)
+    {
+        lock (gate)
+        {
+            var s = Get(id);
+            bool best = held > s.EndlessBest;
+            if (best) s.EndlessBest = held;
+            Save();
+            logger.Info($"Hideout Last Stand: endless siege over, {held} waves held{(best ? ": the best yet" : $" (best {s.EndlessBest})")}.");
+        }
+    }
+
     /// <summary>The difficulty of this profile's last siege: 0 Easy to 3 Hardcore.</summary>
     public int LastDifficulty(string id)
     {
@@ -294,8 +309,15 @@ public sealed class SiegeRouter(JsonUtil json, SiegeStore store, SiegeRackGear g
         undefended.Taken(session.ToString(), data.Removed);
         return new ValueTask<string>("{}");
     }),
+    new RouteAction<SiegeModeData>(SiegeIds.RouteMode, (_, data, session, _, _) =>
+    {
+        SiegePlayModes.Set(session.ToString(), data.Mode);
+        return new ValueTask<string>("{}");
+    }),
     new RouteAction<SiegeGearData>(SiegeIds.RouteGear, (_, data, session, _, _) =>
     {
+        // A practice is put back as it was: nothing to settle.
+        if (SiegePlayModes.IsPractice(session.ToString())) return new ValueTask<string>("{}");
         gear.Finish(new MongoId(SiegeOwners.Of(session.ToString())), data);
         return new ValueTask<string>("{}");
     }),
@@ -325,8 +347,18 @@ public sealed class SiegeRouter(JsonUtil json, SiegeStore store, SiegeRackGear g
             string owner = SiegeOwners.SiegeOf(session.ToString());
             if (SiegeOwners.Finished(owner, data.Victory))
             {
-                store.Finish(new MongoId(owner), data);
-                gear.Settle(owner, data.Victory);
+                // Your own siege doesn't count towards your invasions. Endless keeps your best, and what's in the stash
+                // boxes if you leave standing; practice keeps nothing.
+                if (SiegePlayModes.IsEndless(owner))
+                {
+                    store.EndlessOver(owner, data.Victory ? data.Waves : Math.Max(0, data.Waves - 1));
+                    gear.Settle(owner, data.Victory);
+                }
+                else if (!SiegePlayModes.IsPractice(owner))
+                {
+                    store.Finish(new MongoId(owner), data);
+                    gear.Settle(owner, data.Victory);
+                }
             }
         }
         return new ValueTask<string>("{}");

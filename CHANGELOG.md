@@ -14,6 +14,8 @@ What changed in each version of Tushonka: Hideout Last Stand, newest first. How 
 - **Reinforcements.** From the second wave, now and then more of them turn up once a wave's half down: a quarter of it again, of the toughest kind in it, by the front door. "REINFORCEMENTS" says so. **Reinforcements** in F12 turns them off.
 - **Kill counter.** Under the wave counter: how many they've lost, and in co-op how many of those were yours.
 - **Breach markers.** Where they're getting in (the front door, the wall, the Emergency Wall, a door or one of your defences they're blowing, reinforcements) is marked on screen for 10 seconds with how far it is, or at the edge of the screen pointing to it.
+- **Practice.** Under the countdown on the main menu: a siege whenever you like, with nothing at risk. Win or lose, you come out with exactly what you went in with and your health as it was, insurance isn't touched, and it's no win or loss. What you put in the stash box isn't kept either.
+- **Endless.** Next to Practice: wave after wave, each bigger than the last, with the boss or Black Division again every fourth, until you go down or press F10 in a break to leave. What you carry is at risk as in any raid, but nothing's taken from your stash if you fall, it doesn't count towards your invasions, and the stash boxes are kept if you leave standing. Your best is on the button.
 - **Hide the wave countdown.** F12, HUD, **Wave countdown** off: you see a wave's coming, not when.
 
 ## 0.3.1 (14 November 2026)

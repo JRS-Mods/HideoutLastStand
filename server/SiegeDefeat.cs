@@ -42,6 +42,8 @@ public sealed class SiegeDefeat(ItemHelper itemHelper, HandbookHelper handbook, 
     private static void AfterPmcRaid(MongoId sessionId, SptProfile fullServerProfile, bool isDead, string locationName)
     {
         if (!isDead || !string.Equals(locationName, SiegeIds.LocationId, StringComparison.OrdinalIgnoreCase)) return;
+        // A siege you started yourself: practice puts everything back, and endless costs only what you carried.
+        if (SiegePlayModes.OwnSiege(sessionId.ToString())) return;
         // It's the hideout of whoever started the defence: a friend who died helping loses what they carried and comes
         // round as badly hurt, but nothing's taken from their stash and nothing of theirs is wrecked.
         if (SiegeOwners.IsGuest(sessionId.ToString()))

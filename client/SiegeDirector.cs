@@ -240,6 +240,10 @@ namespace HideoutSiege
                 Plugin.Log.LogInfo($"[siege] {defenders} defenders: waves are {more:0.##} times the size, {atOnce} attackers at once.");
             }
             SiegeState.TotalWaves = waves.Length;
+            SiegeState.Set("mode", SiegeLauncher.Mode);
+            endless = SiegeLauncher.Mode == SiegeLauncher.Endless;
+            scheduled = waves.Length;
+            if (endless) SiegeState.TotalWaves = 0;
             Plugin.Log.LogInfo($"[siege] Tier {tier}: {string.Join(", ", waves.Select(w => w.ToString()))}. Black Division bots: {(HaveBlackDivision() ? "mod" : "stand-ins")}.");
 
             SiegeState.Wave = 1;
@@ -325,8 +329,14 @@ namespace HideoutSiege
             yield return new WaitUntil(() => firstWaveOver || finished);
             if (finished) yield break;
 
-            for (int i = 1; i < waves.Length; i++)
+            for (int i = 1; endless || i < waves.Length; i++)
             {
+                if (i >= waves.Length)
+                {
+                    System.Array.Resize(ref waves, i + 1);
+                    waves[i] = EndlessWave(i);
+                    Plugin.Log.LogInfo($"[siege] Endless wave {i + 1}: {waves[i]}.");
+                }
                 SiegeState.Wave = i + 1;
                 SetPhase(SiegePhase.Intermission);
                 SiegeState.CountdownUntil = Time.time + Plugin.WaveDelay.Value;
@@ -350,7 +360,7 @@ namespace HideoutSiege
                 // Who it is, the first time they turn up (a boss always).
                 string who = waves[i].Name;
                 bool said = waves[i].Boss == null && waves.Take(i).Any(w => w.Name == who);
-                string title = i == waves.Length - 1 ? "FINAL WAVE" : "WAVE " + (i + 1);
+                string title = !endless && i == waves.Length - 1 ? "FINAL WAVE" : "WAVE " + (i + 1);
                 SiegeState.Announce(who.Length > 0 && !said ? title + " - " + who : title, 4f);
                 Net.Broadcast();
                 if (second == Second.Tunnel) StartCoroutine(TunnelEntry());
@@ -359,6 +369,26 @@ namespace HideoutSiege
                 yield return RunWave(order, i);
                 if (finished) yield break;
             }
+            Victory();
+        }
+
+        private bool endless;
+        private int scheduled;
+
+        // Past the siege's own waves: its last mixed wave again, a fifth bigger each time, and every fourth its last wave
+        // (the boss, or Black Division) again, bigger too.
+        private WaveSpec EndlessWave(int i)
+        {
+            int k = i - scheduled + 1;
+            var last = waves[scheduled - 1];
+            var mixed = scheduled >= 2 ? waves[scheduled - 2] : waves[0];
+            return k % 4 == 0 ? last.Times(1f + .15f * k) : mixed.Times(1f + .2f * k);
+        }
+
+        /// <summary>Endless: leave in a break. It's held as far as it got, and what's in the stash boxes is kept.</summary>
+        internal void LeaveEndless()
+        {
+            if (finished || !endless || SiegeState.Phase != SiegePhase.Intermission) return;
             Victory();
         }
 
@@ -1585,10 +1615,13 @@ namespace HideoutSiege
             SetPhase(SiegePhase.Won);
             SiegeSounds.Play("victory");
             SiegeSounds.StopAlarm();
-            SiegeState.Announce("HIDEOUT HELD", 8f);
-            SiegeState.Notify("Loot them: what you put in your stash or a bag from your racks is kept", 10f);
+            // Endless is held as far as the last wave cleared: you leave in the break before the next.
+            int held = endless ? SiegeState.Wave - 1 : SiegeState.Wave;
+            SiegeState.Announce(endless ? $"{held} WAVES HELD" : "HIDEOUT HELD", 8f);
+            SiegeState.Notify(SiegeLauncher.Mode == SiegeLauncher.Practice ? "Practice over: you'll leave with what you came in with"
+                : "Loot them: what you put in your stash or a bag from your racks is kept", 10f);
             Net.Broadcast();
-            SiegeBackend.Report(true, SiegeState.Tier, SiegeState.Wave, SiegeState.Kills);
+            SiegeBackend.Report(true, SiegeState.Tier, held, SiegeState.Kills);
             StartCoroutine(LeaveAfterLooting());
         }
 

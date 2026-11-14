@@ -137,6 +137,9 @@ namespace HideoutSiege
             if (!string.IsNullOrEmpty(under)) SiegeUi.Text(new Rect(0, y + 56f * unit, w, 16f * unit), under, label, 12f * unit, SiegeUi.Dim);
         }
 
+        // "WAVE 2/4", or in an endless siege just "WAVE 12".
+        private static string WaveName() => SiegeState.TotalWaves > 0 ? $"WAVE {SiegeState.Wave}/{SiegeState.TotalWaves}" : $"WAVE {SiegeState.Wave}";
+
         // "KILLS 7 · YOURS 3", or just the total alone; nothing before the first.
         private static string KillLine()
         {
@@ -165,19 +168,28 @@ namespace HideoutSiege
                     else Readout(w, unit, "BREACH", "GET READY", null, SiegeUi.Ink);
                     break;
                 case SiegePhase.Intermission:
-                    Readout(w, unit, Plugin.ShowCountdown.Value ? $"WAVE {SiegeState.Wave}/{SiegeState.TotalWaves} IN" : $"WAVE {SiegeState.Wave}/{SiegeState.TotalWaves}",
-                        Plugin.ShowCountdown.Value ? SiegeUi.Clock(left) : "COMING", KillLine(), SiegeUi.Ink);
+                    string between = KillLine();
+                    // Endless: a break is the time to leave.
+                    if (SiegeLauncher.IsEndless) between = (string.IsNullOrEmpty(between) ? "" : between + "   ·   ") + $"{Plugin.LeaveKey.Value}  LEAVE NOW";
+                    Readout(w, unit, Plugin.ShowCountdown.Value ? WaveName() + " IN" : WaveName(),
+                        Plugin.ShowCountdown.Value ? SiegeUi.Clock(left) : "COMING", between, SiegeUi.Ink);
                     break;
                 case SiegePhase.Fighting:
                     string under = KillLine();
-                    Readout(w, unit, $"WAVE {SiegeState.Wave}/{SiegeState.TotalWaves}", SiegeState.Remaining.ToString(), string.IsNullOrEmpty(under) ? "HOSTILES" : "HOSTILES   ·   " + under, SiegeUi.Ink);
+                    Readout(w, unit, WaveName(), SiegeState.Remaining.ToString(), string.IsNullOrEmpty(under) ? "HOSTILES" : "HOSTILES   ·   " + under, SiegeUi.Ink);
                     break;
                 case SiegePhase.Won:
                     Readout(w, unit, "LEAVING IN", SiegeUi.Clock(left), $"{Plugin.LeaveKey.Value}  LEAVE NOW", new Color(.65f, .92f, .6f, 1f));
                     break;
             }
 
-            if (SiegeState.Phase != SiegePhase.None && SiegeState.Phase != SiegePhase.Cinematic) SiegeMarkers.Draw(w, h, unit);
+            if (SiegeState.Phase != SiegePhase.None && SiegeState.Phase != SiegePhase.Cinematic)
+            {
+                SiegeMarkers.Draw(w, h, unit);
+                // A siege of your own says so, above the counter.
+                string mode = SiegeLauncher.IsPractice ? "PRACTICE  ·  NOTHING AT RISK" : SiegeLauncher.IsEndless ? "ENDLESS" : null;
+                if (mode != null) SiegeUi.Text(new Rect(0, 86f * unit, w, 18f * unit), mode, label, 12f * unit, new Color(.65f, .85f, 1f, .9f));
+            }
 
             if (SiegeState.Banner != shownBanner)
             {

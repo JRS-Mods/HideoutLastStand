@@ -228,7 +228,7 @@ namespace HideoutSiege
     {
         public bool Invaded;
         public long NextInvasion, Now;
-        public int Wins, Losses;
+        public int Wins, Losses, EndlessBest;
         // A defeat the game hasn't shown yet: what they took.
         public SiegeDefeatShown Defeat;
     }
@@ -300,6 +300,8 @@ namespace HideoutSiege
         {
             var world = Comfort.Common.Singleton<GameWorld>.Instance;
             if (world == null || SiegeOwner.OnHeadless) return;
+            // A practice is put back as it was on the server: nothing to say.
+            if (SiegeLauncher.IsPractice) { Plugin.Log.LogInfo("[siege] A practice: nothing from the racks or stash box to keep."); return; }
             // Whose hideout it is: the host's, or on a Fika headless the player it's hosting for. Anyone else is helping.
             bool mine = SiegeOwner.IsMe;
             var untouched = new List<string>();
@@ -455,7 +457,11 @@ namespace HideoutSiege
             if (status.Invaded) { if (!hidden && SiegeLauncher.MenuReady) DrawAlert(unit); }
             // The menu as it is now, not the last change of screen it told us about: starting the game, it shows the main
             // menu without telling anyone, and the countdown didn't appear until you'd been to another screen and back.
-            else if (invasionAt > 0f && OnMainMenu) DrawCountdown(unit, "NEXT INVASION", invasionAt);
+            else if (invasionAt > 0f && OnMainMenu)
+            {
+                DrawCountdown(unit, "NEXT INVASION", invasionAt);
+                if (SiegeLauncher.MenuReady) DrawOwnSieges(unit);
+            }
             GUI.color = Color.white;
         }
 
@@ -519,6 +525,32 @@ namespace HideoutSiege
             }
             if (GUI.Button(start, GUIContent.none, GUIStyle.none) && SiegeLauncher.Launch()) hidden = true;
             if (GUI.Button(later, GUIContent.none, GUIStyle.none)) hidden = true;
+        }
+
+        // Under the countdown: a siege of your own, whenever you like. Practice risks nothing; endless goes on until you
+        // drop or leave, and keeps your best.
+        private static void DrawOwnSieges(float unit)
+        {
+            float w = 220f * unit, h = 24f * unit, gap = 4f * unit;
+            var practice = new Rect((UnityEngine.Screen.width - w) / 2f, 40f * unit + 28f * unit + gap, (w - gap) / 2f, h);
+            var endless = new Rect(practice.xMax + gap, practice.y, (w - gap) / 2f, h);
+            string best = status != null && status.EndlessBest > 0 ? $"ENDLESS  ·  {status.EndlessBest}" : "ENDLESS";
+            if (Event.current.type == EventType.Repaint)
+            {
+                Vector2 mouse = Event.current.mousePosition;
+                foreach (var (rect, text) in new[] { (practice, "PRACTICE"), (endless, best) })
+                {
+                    bool over = rect.Contains(mouse);
+                    Panel(rect, over ? new Color(.2f, .2f, .19f, .95f) : new Color(.03f, .03f, .03f, .8f), new Color(1f, 1f, 1f, over ? .35f : .1f), unit);
+                    SiegeUi.Text(rect, text, middleText, 11f * unit, over ? SiegeUi.Ink : SiegeUi.Dim);
+                }
+                if (practice.Contains(mouse) || endless.Contains(mouse))
+                    SiegeUi.Text(new Rect(0f, practice.yMax + 3f * unit, UnityEngine.Screen.width, 18f * unit),
+                        practice.Contains(mouse) ? "Try your defences: you leave with exactly what you brought, win or lose." : "Wave after wave until you drop, or leave in a break. What you carry is at risk; your stash isn't.",
+                        middleText, 11f * unit, SiegeUi.Dim);
+            }
+            if (GUI.Button(practice, GUIContent.none, GUIStyle.none)) SiegeLauncher.Launch(SiegeLauncher.Practice);
+            else if (GUI.Button(endless, GUIContent.none, GUIStyle.none)) SiegeLauncher.Launch(SiegeLauncher.Endless);
         }
 
         private static void DrawCountdown(float unit, string label, float until)

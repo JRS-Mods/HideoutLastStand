@@ -15,6 +15,8 @@ namespace HideoutSiege
         // Turning the defence down: what they'll take, then what the game took out of the stash.
         public const string RouteDecline = "/hideoutsiege/decline";
         public const string RouteDeclined = "/hideoutsiege/declined";
+        // A siege of your own: "practice" or "endless" (or "" for the invasion), said before it starts.
+        public const string RouteMode = "/hideoutsiege/mode";
         // A player's hideout, said by their game as they start the defence; and, for a Fika headless, whose siege it's hosting.
         public const string RouteLayout = "/hideoutsiege/layout";
         public const string RouteOwner = "/hideoutsiege/owner";

@@ -39,7 +39,16 @@ namespace HideoutSiege
             }
         }
 
-        internal static bool Launch()
+        /// <summary>The siege being started: "" for the invasion, "practice" or "endless" for one of your own.</summary>
+        internal static string Mode = "";
+        internal const string Practice = "practice", Endless = "endless";
+
+        /// <summary>The mode of the siege you're in: the host's, as it says, or your own.</summary>
+        internal static string CurrentMode => Net.IsClient ? SiegeState.Get("mode") : Mode;
+        internal static bool IsPractice => CurrentMode == Practice;
+        internal static bool IsEndless => CurrentMode == Endless;
+
+        internal static bool Launch(string mode = "")
         {
             var app = Singleton<ClientApplication<IEftSession>>.Instance as TarkovApplication;
             var menu = app == null ? null : Traverse.Create(app).Field<MainMenuShowOperation>("_menuOperation").Value;
@@ -56,6 +65,9 @@ namespace HideoutSiege
             if (offline != null) Prepare(offline, location);
             // In case a Fika headless hosts it: it needs to know what your hideout looks like.
             SiegeOwner.Tell();
+            Mode = mode ?? "";
+            try { SPT.Common.Http.RequestHandler.PostJson(SiegeIds.RouteMode, Newtonsoft.Json.JsonConvert.SerializeObject(new { Mode })); }
+            catch (System.Exception e) { Plugin.Log.LogWarning("[siege] Couldn't tell the server which siege this is: " + e.Message); }
             AccessTools.Method(typeof(MainMenuShowOperation), "method_52").Invoke(menu, null);
             return true;
         }

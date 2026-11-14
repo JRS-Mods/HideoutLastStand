@@ -92,6 +92,12 @@ namespace HideoutSiege
                 SiegeTextures.Tick();
             }
             if (SiegeState.Phase == SiegePhase.Won && Input.GetKeyDown(LeaveKey.Value)) SiegeExit.Leave(ExitStatus.Survived);
+            // Endless: leave in a break, with what you've got.
+            else if (SiegeState.Phase == SiegePhase.Intermission && SiegeLauncher.IsEndless && Input.GetKeyDown(LeaveKey.Value))
+            {
+                if (SiegeDirector.Instance != null) SiegeDirector.Instance.LeaveEndless();
+                else SiegeExit.Leave(ExitStatus.Survived);
+            }
             SiegeAsk.Update();
         }
 

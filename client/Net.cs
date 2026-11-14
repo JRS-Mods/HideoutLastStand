@@ -89,7 +89,7 @@ namespace HideoutSiege
                 case SiegePhase.Won:
                     SiegeSounds.Play("victory");
                     SiegeSounds.StopAlarm();
-                    SiegeBackend.Report(true, tier, wave, kills);
+                    SiegeBackend.Report(true, tier, SiegeLauncher.IsEndless ? wave - 1 : wave, kills);
                     Plugin.Instance.StartCoroutine(LeaveAt(EFT.ExitStatus.Survived));
                     break;
                 case SiegePhase.Lost:

@@ -70,11 +70,11 @@ Already in: Security counts most towards the defence rating, picks the front doo
 - [x] **Invasion frequency presets** (casual, normal, hardcore).
 - [x] **Kill counter:** on the HUD, team and yours.
 - [x] **Where they're breaching:** on-screen markers.
-- [ ] **Practice mode:** try a layout with nothing at risk.
+- [x] **Practice mode:** try a layout with nothing at risk.
 - [x] **Difficulty presets:** wave size, AI strength and losses together.
 - [x] **Random prep time.**
 - [ ] **Repair barricades between waves** with materials you carry.
 - [x] **Reinforcements** mid-wave.
-- [ ] **Endless mode:** survive as long as you can, with records.
+- [x] **Endless mode:** survive as long as you can, with records.
 - [ ] **Fika spectating:** dead players watch through the CCTV. Needs CCTV.
 - [ ] **Security console:** lock doors, switch cameras, run powered equipment. Needs shutters, CCTV and emergency power.
