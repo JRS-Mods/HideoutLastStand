@@ -58,6 +58,48 @@ namespace HideoutSiege
             // stood with a route to you and never took a step (most of those "isn't getting anywhere"). Its legs run then.
             Patch(harmony, "SAIN's walking", "SAIN.Patches.Movement.BotMoverManualFixedUpdatePatch", "PatchPrefix", nameof(SainLegs));
             SainForSmugglers();
+            // PIT Fireteams: your AI teammates fight beside you. None of the attackers can be talked round into one of
+            // them, or made a friendly encounter: they're all here for your hideout.
+            Patch(harmony, "PIT Fireteams' friendly encounters", "pitTeam.Modules.FriendlyEncounterPopulation", "CanAdmit", nameof(PitNoFriends));
+            Patch(harmony, "PIT Fireteams' allegiance", "pitTeam.Modules.AllegiancePmcFriendship", "IsSelectedFriendly", nameof(PitNoFriends));
+            Patch(harmony, "PIT Fireteams' recruiting", "pitTeam.Modules.AllegiancePmcFriendship", "CanRecruit", nameof(PitNoFriends));
+        }
+
+        private static MethodInfo pitFollower;
+        private static bool pitLooked;
+
+        /// <summary>One of PIT Fireteams' AI teammates (yours or another player's): on your side, defending.</summary>
+        internal static bool PitFollower(EFT.IPlayer player)
+        {
+            if (player == null || !player.IsAI) return false;
+            if (!pitLooked)
+            {
+                pitLooked = true;
+                pitFollower = AccessTools.Method(AccessTools.TypeByName("pitTeam.Modules.BossPlayers"), "IsFollowerProfileId", new[] { typeof(string) });
+                if (pitFollower != null) Plugin.Log.LogInfo("[compat] PIT Fireteams found: your teammates defend the hideout with you.");
+            }
+            if (pitFollower == null) return false;
+            try { return (bool)pitFollower.Invoke(null, new object[] { player.ProfileId }); }
+            catch (Exception) { return false; }
+        }
+
+        /// <summary>Whether a bots' group is PIT Fireteams' teammates.</summary>
+        internal static bool PitGroup(BotsGroup group)
+        {
+            if (group == null) return false;
+            for (int i = 0; i < group.MembersCount; i++)
+            {
+                var member = group.Member(i);
+                if (member != null && member.GetPlayer != null && PitFollower(member.GetPlayer)) return true;
+            }
+            return false;
+        }
+
+        private static bool PitNoFriends(EFT.BotOwner __0, ref bool __result)
+        {
+            if (!SiegeMoves.Attacker(__0)) return true;
+            __result = false;
+            return false;
         }
 
         // Smugglers are the game's arenaFighterEvent, which thinks with the PMC brain. SAIN takes that brain's own fighting

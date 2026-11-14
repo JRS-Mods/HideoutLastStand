@@ -18,6 +18,8 @@ For SPT 4.1. Works alone or with Fika.
 | WTT Armory | Works alongside | Tested with it installed. Black Division has loadouts that use it. |
 | ORBIT | Works alongside | Its bot brain stays out of the siege. Your other raids aren't affected. |
 | Bot Placement System, Waypoints | Works alongside | Tested with them installed. Nothing to set up. |
+| PIT Fireteams | Works alongside | Your AI teammates defend the hideout with you. Attackers can't be recruited. |
+| Vagabond | Works alongside | You can only defend when you're at your hideout; away from it, Decline or they help themselves while you're out. The siege doesn't move you on the map. |
 | Tushonka Territories | Works alongside | Its faction spawns and kill counter stay out of the siege. Your other raids aren't affected. |
 
 ## How a siege goes

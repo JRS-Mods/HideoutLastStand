@@ -4,8 +4,8 @@ What's planned for 1.0.0, against what 0.3.1 already does. `[x]` done, `[~]` par
 
 ## Compatibility and skipping a defence
 
-- [ ] **PIT Fireteams:** AI teammates fight in the siege.
-- [ ] **Vagabond:** works with Vagabond.
+- [x] **PIT Fireteams:** AI teammates fight in the siege. (Not tested in game: whether PIT spawns them in the siege at all.)
+- [x] **Vagabond:** defend only at home; Decline or be robbed while away; the siege stays out of its map travel.
 - [x] **Turning down a defence costs you.**
   - [x] A **Decline** choice: they raid your stash without a fight.
   - [x] Miss the countdown while you're in a raid, and they take a % of your loot.

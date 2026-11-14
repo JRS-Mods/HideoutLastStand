@@ -13,7 +13,7 @@ namespace HideoutSiege
     /// </summary>
     internal static class SiegeTally
     {
-        internal const string Turret = "turret";
+        internal const string Turret = "turret", Teammates = "teammates";
         private static readonly Dictionary<string, int> kills = new Dictionary<string, int>();
 
         internal static void Reset() => kills.Clear();
@@ -21,7 +21,7 @@ namespace HideoutSiege
         /// <summary>An attacker's down: whoever hurt him last gets it.</summary>
         internal static void Killed(IPlayer by)
         {
-            string who = by == null ? Turret : by.IsAI ? null : by.ProfileId;
+            string who = by == null ? Turret : by.IsAI ? (SiegeCompat.PitFollower(by) ? Teammates : null) : by.ProfileId;
             if (who == null) return;
             kills.TryGetValue(who, out int n);
             kills[who] = n + 1;

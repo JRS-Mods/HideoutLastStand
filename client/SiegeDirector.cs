@@ -1654,11 +1654,20 @@ namespace HideoutSiege
         private static void Tell(BotOwner bot)
         {
             if (bot == null || bot.IsDead || bot.BotsGroup == null) return;
-            foreach (var player in Defenders())
+            foreach (var player in Defenders().Concat(Teammates()))
             {
                 try { bot.BotsGroup.AddEnemy(player, EBotEnemyCause.addPlayer); }
                 catch (Exception e) { Plugin.Log.LogWarning("[siege] " + e.Message); }
             }
+        }
+
+        /// <summary>AI on your side: PIT Fireteams' teammates. They're fought, but the siege is lost when all of you are down.</summary>
+        internal static IEnumerable<Player> Teammates()
+        {
+            var world = Singleton<GameWorld>.Instance;
+            if (world == null) yield break;
+            foreach (var p in world.AllAlivePlayersList)
+                if (p != null && p.IsAI && p.HealthController != null && p.HealthController.IsAlive && SiegeCompat.PitFollower(p)) yield return p;
         }
 
         internal static IEnumerable<Player> Defenders()
@@ -1749,9 +1758,11 @@ namespace HideoutSiege
     internal static class AttackersAreFriendsPatch
     {
         [HarmonyLib.HarmonyPrefix]
-        private static bool Prefix(IPlayer person, ref bool __result)
+        private static bool Prefix(BotsGroup __instance, IPlayer person, ref bool __result)
         {
             if (person == null || !person.IsAI || !SiegeLauncher.Selected) return true;
+            // PIT Fireteams' teammates and the attackers are each other's enemies.
+            if (SiegeCompat.PitFollower(person) || SiegeCompat.PitGroup(__instance)) return true;
             __result = false;
             return false;
         }
@@ -1763,9 +1774,10 @@ namespace HideoutSiege
     internal static class AttackersNotEnemiesPatch
     {
         [HarmonyLib.HarmonyPrefix]
-        private static bool Prefix(IPlayer player, ref bool __result)
+        private static bool Prefix(BotsGroup __instance, IPlayer player, ref bool __result)
         {
             if (player == null || !player.IsAI || !SiegeLauncher.Selected || !SiegeMoves.Attacker(player.AIData?.BotOwner)) return true;
+            if (SiegeCompat.PitGroup(__instance)) return true;
             __result = false;
             return false;
         }
