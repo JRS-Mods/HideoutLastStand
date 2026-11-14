@@ -26,7 +26,7 @@ Already in: closed doors and defences get charged; attackers are steered to you 
 
 - [x] **Reconnaissance:** a scout in each break.
 - [x] **Adaptive breach points:** by what the scout saw.
-- [ ] **Suppressive fire:** one group pins you down while another advances.
+- [x] **Suppressive fire.**
 - [x] **Flashbangs** through breaches (Raiders and up).
 - [x] **Coordinated attacks:** the front waits for the second way's charge.
 - [x] **Retreat and regroup.**
@@ -73,7 +73,7 @@ Already in: Security counts most towards the defence rating, picks the front doo
 - [x] **Practice mode:** try a layout with nothing at risk.
 - [x] **Difficulty presets:** wave size, AI strength and losses together.
 - [x] **Random prep time.**
-- [ ] **Repair barricades between waves** with materials you carry.
+- [x] **Repair barricades between waves** with materials you carry.
 - [x] **Reinforcements** mid-wave.
 - [x] **Endless mode:** survive as long as you can, with records.
 - [ ] **Fika spectating:** dead players watch through the CCTV. Needs CCTV.

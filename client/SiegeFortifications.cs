@@ -213,6 +213,7 @@ namespace HideoutSiege
             // Whatever was stacked on it comes down with it, not left hanging in the air.
             var above = Standing().Where(o => o != b && Flat(o.position - b.position).magnitude < .9f && o.position.y > b.position.y + .3f && o.position.y < b.position.y + 2.5f).ToList();
             b.gameObject.SetActive(false);
+            SiegeRebuild.Blown(b, IsSteel(b));
             foreach (var o in above) Blow(o);
             Physics.SyncTransforms();
         }

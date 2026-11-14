@@ -73,6 +73,9 @@ namespace HideoutSiege
             {
                 case "vents": SiegeSmoke.Clear(); break;
                 case "breaker": SiegeGenerator.ResetBreaker(); break;
+                default:
+                    if (action != null && action.StartsWith("rebuild:")) SiegeRebuild.Asked(action.Substring(8));
+                    break;
             }
         }
     }

@@ -728,6 +728,11 @@ namespace HideoutSiege
             if (!SiegeLauncher.InSiege) return true;
             __result = null;
             if (interactive is Appliance || interactive is EFT.Hideout.ShootingRange.InteractiveShootingRange) return false;
+            if (interactive is SiegeRebuildSpot rebuild)
+            {
+                __result = SiegeRebuild.ActionsFor(rebuild, owner);
+                return false;
+            }
             if (interactive is SiegeMannequinPart mannequin)
             {
                 __result = SiegeMannequins.ActionsFor(mannequin, owner);

@@ -139,6 +139,29 @@ namespace HideoutSiege
             Net.Broadcast();
         }
 
+        // ---- suppressing fire ----------------------------------------------------------------------------------------
+
+        // A wave of Raiders and better: once they're in, a couple of those who can't see you hold where they are and fire
+        // at where you are for a while, keeping your head down while the rest come on.
+        private IEnumerator Suppression(int wave)
+        {
+            if (!Plugin.SmarterAttackers.Value || wave < 1 || !waves[wave].Parts.Any(p => p.Count > 0 && p.Rung >= Rung.Raiders)) yield break;
+            yield return new WaitForSeconds(6f);
+            var defenders = Defenders().ToList();
+            if (finished || defenders.Count == 0) yield break;
+            var picked = attackers.Where(b => b != null && !b.IsDead && !Waiting.Contains(b) && !Breachers.Contains(b) && b != thief && b != carrier && b != prisoner && !SiegePush.Sees(b)
+                    && (b.Position - SiegeBreach.Doorway).sqrMagnitude < 12f * 12f)
+                .OrderBy(_ => UnityEngine.Random.value).Take(2).ToList();
+            if (picked.Count == 0) yield break;
+            var target = defenders.OrderBy(d => (d.Position - picked[0].Position).sqrMagnitude).First();
+            foreach (var bot in picked) SiegePush.Suppress(bot, target.Position + Vector3.up * 1.2f, 8f);
+            SiegeState.Notify("They're putting down covering fire", 3f);
+            Plugin.Log.LogInfo($"[siege] {picked.Count} of them are suppressing {target.Position:F1}.");
+        }
+
+        /// <summary>A defence they blew is rebuilt: it's not broken after the siege.</summary>
+        internal void Rebuilt(Vector3 at) => broke.RemoveAll(b => b.Kind == "defence" && (new Vector3(b.X, b.Y, b.Z) - at).sqrMagnitude < .6f * .6f);
+
         // ---- falling back --------------------------------------------------------------------------------------------
 
         // Once a wave's down to a few, sometimes the rest pull back up the stairs, and come again a little later with more.

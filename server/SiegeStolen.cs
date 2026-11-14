@@ -96,9 +96,28 @@ public sealed class SiegeStolen(ICloner cloner, ItemHelper itemHelper, SiegeStor
         if (!siege || SiegePlayModes.IsPractice(owner)) return;
         string role = botGenerationDetails.Role ?? "";
         if (role.StartsWith("boss", StringComparison.OrdinalIgnoreCase) || role.StartsWith("follower", StringComparison.OrdinalIgnoreCase)) return;
+        try { instance.Materials(__result); }
+        catch (Exception e) { instance.log.Warning("Hideout Last Stand: couldn't give a bot building materials: " + e.Message); }
         if (!inSiege.TryGetValue(sessionId.ToString(), out bool given) || given) return;
         try { instance.Give(owner, sessionId.ToString(), __result); }
         catch (Exception e) { instance.log.Warning("Hideout Last Stand: couldn't give back a stolen gun: " + e.Message); }
+    }
+
+    // Building materials, for rebuilding your defences between waves: a third of them have one in a pocket.
+    private static readonly string[] Building = { "590c31c586f774245e3141b2", "57347c5b245977448d35f6e1", "59e35ef086f7741777737012", "5734795124597738002c6176" };
+    private readonly Random dice = new();
+
+    private void Materials(BotBase bot)
+    {
+        if (dice.NextDouble() > .33) return;
+        var inv = bot.Inventory?.Items;
+        string? equipment = bot.Inventory?.Equipment?.ToString();
+        var pockets = inv?.FirstOrDefault(i => i.ParentId == equipment && i.SlotId == "Pockets");
+        if (inv is null || pockets is null) return;
+        string pocketsId = pockets.Id.ToString();
+        string? free = new[] { "pocket1", "pocket2", "pocket3", "pocket4" }.FirstOrDefault(slot => !inv.Any(i => i.ParentId == pocketsId && i.SlotId == slot));
+        if (free is null) return;
+        inv.Add(new Item { Id = new MongoId(), Template = new MongoId(Building[dice.Next(Building.Length)]), ParentId = pocketsId, SlotId = free });
     }
 
     private void Give(string owner, string session, BotBase bot)

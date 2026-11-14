@@ -69,9 +69,44 @@ namespace HideoutSiege
             catch (Exception e) { Plugin.Log.LogError("The siege's AI layer couldn't be added: " + e); }
         }
 
+        // Suppressing: held where he is, aimed at where you are, firing bursts, until then.
+        private static readonly Dictionary<BotOwner, (Vector3 Aim, float Until, float NextBurst)> holds = new Dictionary<BotOwner, (Vector3, float, float)>();
+
+        internal static void Suppress(BotOwner bot, Vector3 aim, float seconds)
+        {
+            if (bot != null) holds[bot] = (aim, Time.time + seconds, Time.time + .6f);
+        }
+
+        /// <summary>For the layer: whether this bot is pinning you down.</summary>
+        public static bool Suppressing(BotOwner bot)
+        {
+            if (bot == null || !holds.TryGetValue(bot, out var hold)) return false;
+            if (Time.time < hold.Until && !bot.IsDead) return true;
+            holds.Remove(bot);
+            return false;
+        }
+
+        /// <summary>For the layer, each frame while suppressing: stand, aim, and a burst now and then.</summary>
+        public static void SuppressTick(BotOwner bot)
+        {
+            if (!holds.TryGetValue(bot, out var hold)) return;
+            try
+            {
+                bot.Mover?.Stop();
+                bot.Steering.LookToPoint(hold.Aim, 360f);
+                if (Time.time >= hold.NextBurst && bot.ShootData != null)
+                {
+                    bot.ShootData.Shoot();
+                    holds[bot] = (hold.Aim + UnityEngine.Random.insideUnitSphere * .6f, hold.Until, Time.time + UnityEngine.Random.Range(.5f, 1.1f));
+                }
+            }
+            catch (Exception e) { Plugin.Log.LogWarning("[siege] Suppressing: " + e.Message); holds.Remove(bot); }
+        }
+
         internal static void Reset()
         {
             tracks.Clear();
+            holds.Clear();
             orders.Clear();
             routed.Clear();
             Rally = null;
@@ -97,6 +132,7 @@ namespace HideoutSiege
             if (bot == null || bot.IsDead || bot.GetPlayer == null || Net.IsClient || SiegeState.Phase != SiegePhase.Fighting || SiegeCinematic.Active) return false;
             var director = SiegeDirector.Instance;
             if (director == null || !director.IsAttacker(bot) || SiegeDirector.Waiting.Contains(bot)) return false;
+            if (Suppressing(bot)) { target = bot.Position; return true; }
             if (orders.TryGetValue(bot, out target)) return true;
             // Other jobs the director steers itself.
             if (SiegeDirector.Breachers.Contains(bot)) return false;

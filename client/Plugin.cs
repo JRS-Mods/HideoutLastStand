@@ -105,6 +105,7 @@ namespace HideoutSiege
             SiegeAfterAction.Update();
             SiegeSmoke.Update();
             SiegeFlashes.Update();
+            SiegeRebuild.Update();
         }
 
         private void OnGUI()

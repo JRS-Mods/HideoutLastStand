@@ -382,6 +382,7 @@ namespace HideoutSiege
                 else if (second == Second.Emergency) StartCoroutine(EmergencyEntry());
                 StartCoroutine(Release(TogetherAfter()));
                 StartCoroutine(Saboteur(i));
+                StartCoroutine(Suppression(i));
                 StartCoroutine(Thief(i));
                 StartCoroutine(IntelSaboteur(i));
                 yield return RunWave(order, i);

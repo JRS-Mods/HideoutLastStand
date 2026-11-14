@@ -66,6 +66,7 @@ namespace HideoutSiege.Brains
 
         public override void Update(CustomLayer.ActionData data)
         {
+            if (SiegePush.Suppressing(BotOwner)) { SiegePush.SuppressTick(BotOwner); return; }
             if (SiegePush.Wants(BotOwner, out Vector3 target, out bool sprint)) SiegePush.Steer(BotOwner, target, sprint, ref nextOrder, ref sent);
         }
     }
