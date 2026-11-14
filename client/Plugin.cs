@@ -17,7 +17,7 @@ namespace HideoutSiege
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Id = "jrs.hideoutsiege";
-        public const string Version = "0.3.1";
+        public const string Version = "1.0.0";
 
         internal static ManualLogSource Log;
         internal static string Folder;
