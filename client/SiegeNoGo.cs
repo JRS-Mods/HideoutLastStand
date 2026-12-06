@@ -66,7 +66,7 @@ namespace HideoutSiege
             {
                 nextNote = Time.time + NoteEvery;
                 lastWhy = why;
-                SiegeState.Notify("You can't go that way");
+                SiegeState.Notify(Loc.T("notice.noGo"));
                 Plugin.Log.LogInfo($"[siege] Kept you out of {why}: at {at:F2}, back to {lastGood:F2} ({turnedBack} so far).");
             }
         }

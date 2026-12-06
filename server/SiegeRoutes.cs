@@ -48,6 +48,9 @@ public sealed class SiegeProfileState
     public List<SiegeDamage> Damage { get; set; } = [];
     // Guns they've taken, oldest first: one comes back on an attacker's back each siege.
     public List<SiegeStolenGun> Stolen { get; set; } = [];
+    // The one on an attacker's back in the siege under way, until it's said how that went: kept if he never came or got
+    // away, gone if he was killed (it's on his body). One a siege never reported on goes back with the rest.
+    public SiegeStolenGun? StolenOut { get; set; }
     // The next invasion's roll, made when it's scheduled, so it can be learned ahead; and the roll you know about.
     public int NextSeed { get; set; }
     public int KnownSeed { get; set; }
@@ -55,6 +58,15 @@ public sealed class SiegeProfileState
     public bool PendingTheft { get; set; }
     // The last sieges, newest last, for the threat board.
     public List<SiegeRecord> History { get; set; } = [];
+    // Shutters set (from the tablet) to come down if they come while you're out.
+    public bool ShuttersDown { get; set; }
+    // The siege's hideout areas as they stand (levels, anything being built), kept here rather than in the profile, so the
+    // profile has nothing in it the game doesn't know once the mod's taken out.
+    public string? Areas { get; set; }
+    // Who put each sentry down in this hideout: decoration id -> the placer's profile id.
+    public Dictionary<string, string> Sentries { get; set; } = [];
+    // How many of Surveillance's levels Mechanic has written to this player about (the first comes with a radio).
+    public int SurveillanceTold { get; set; }
 }
 
 public sealed class SiegeTaken
@@ -89,6 +101,10 @@ public sealed class SiegeDefeatReport
     // When it happened: the game shows each defeat once.
     public long When { get; set; }
     public bool Seen { get; set; }
+    // The shared hideout's fall: who defended it (each has a report of their own, which says the same and what they lost,
+    // so this one isn't shown to them), and who else has seen it. Each player sees it once.
+    public List<string> Defenders { get; set; } = [];
+    public List<string> SeenBy { get; set; } = [];
 }
 
 public record SiegeResultData : IRequestData
@@ -105,14 +121,40 @@ public record SiegeResultData : IRequestData
     public int Breaches { get; init; }
     // 0 Easy, 1 Normal, 2 Hard, 3 Hardcore (an older game doesn't say: Normal).
     public int Difficulty { get; init; } = 1;
+    // The one with your stolen gun: "" if he never came, "alive" if he's still standing, "down" if he was killed (an older
+    // game doesn't say: taken as killed, as it was before).
+    public string? Carrier { get; init; }
 }
 
 public record SiegeEmptyData : IRequestData;
+
+public record SiegeHelloData : IRequestData
+{
+    // The language the asking game is in: what the server says to that player from then on is in it.
+    public string? Language { get; init; }
+}
 
 public record SiegeJoinData : IRequestData
 {
     // Whose hideout the siege is in, as the player's game knows it.
     public string? Owner { get; init; }
+}
+
+/// <summary>
+/// Item ids in state.json (the stolen guns), written as the id itself. Without this, System.Text.Json wrote each one as
+/// {"IsEmpty":false} and read it back as a brand new id, so after a restart a stolen gun's parts and templates were lost.
+/// That form still reads, as an empty id, so the gun it's in can be dropped.
+/// </summary>
+public sealed class SiegeStateId : System.Text.Json.Serialization.JsonConverter<MongoId>
+{
+    public override MongoId Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.String && reader.GetString() is { Length: 24 } text) return new MongoId(text);
+        reader.Skip();
+        return default;
+    }
+
+    public override void Write(Utf8JsonWriter writer, MongoId value, JsonSerializerOptions options) => writer.WriteStringValue(value.ToString());
 }
 
 /// <summary>
@@ -122,7 +164,7 @@ public record SiegeJoinData : IRequestData
 [Injectable(InjectionType.Singleton)]
 public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
 {
-    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new SiegeStateId() } };
     private readonly string folder = System.IO.Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)!;
     private readonly object gate = new();
     private SiegeConfig? config;
@@ -158,13 +200,29 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
     {
         if (states is null)
         {
-            try { states = File.Exists(StatePath) ? JsonSerializer.Deserialize<Dictionary<string, SiegeProfileState>>(File.ReadAllText(StatePath)) : null; }
-            catch (Exception e) { logger.Warning("Hideout Last Stand: couldn't read state.json: " + e.Message); }
+            try { states = File.Exists(StatePath) ? JsonSerializer.Deserialize<Dictionary<string, SiegeProfileState>>(File.ReadAllText(StatePath), Json) : null; }
+            catch (Exception e)
+            {
+                // Kept aside, not written over: it holds everyone's sieges and the areas they've built.
+                string kept = StatePath + ".unreadable-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+                try { File.Copy(StatePath, kept, true); } catch (Exception) { kept = null!; }
+                logger.Warning("Hideout Last Stand: couldn't read state.json" + (kept != null ? $" (kept as {System.IO.Path.GetFileName(kept)})" : "") + ": " + e.Message);
+            }
             states ??= [];
+            // Stolen guns saved before ids were written properly can't be put back together: they're let go.
+            int lost = 0;
+            static bool Broken(SiegeStolenGun g) => g.Items is null || g.Items.Count == 0 || g.Items.Any(i => i.Id.IsEmpty || i.Template.IsEmpty);
+            foreach (var s in states.Values)
+            {
+                lost += s.Stolen?.RemoveAll(Broken) ?? 0;
+                if (s.StolenOut is { } gun && Broken(gun)) { s.StolenOut = null; lost++; }
+            }
+            if (lost > 0) logger.Warning($"Hideout Last Stand: {lost} stolen gun(s) in state.json were saved by an earlier version without their item ids, and can't come back.");
         }
         if (!states.TryGetValue(id, out var state))
         {
-            state = new SiegeProfileState { NextInvasion = Config.InvadedOnFirstRun ? 0 : Now + NextGap() };
+            // The shared hideout is never invaded the moment it's first looked at.
+            state = new SiegeProfileState { NextInvasion = Config.InvadedOnFirstRun && id != SharedHideout.Id ? 0 : Now + NextGap() };
             states[id] = state;
             Save();
         }
@@ -173,7 +231,13 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
 
     private void Save()
     {
-        try { File.WriteAllText(StatePath, JsonSerializer.Serialize(states, Json)); }
+        // Written beside it and then swapped in: the server stopped partway through a save never leaves half a file.
+        try
+        {
+            string next = StatePath + ".saving";
+            File.WriteAllText(next, JsonSerializer.Serialize(states, Json));
+            File.Move(next, StatePath, true);
+        }
         catch (Exception e) { logger.Warning("Hideout Last Stand: couldn't save state.json: " + e.Message); }
     }
 
@@ -189,6 +253,46 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
     }
 
     private int NewSeed() => random.GetInt(1, int.MaxValue - 1);
+
+    /// <summary>Someone put a sentry (a decoration, by its id) down in this hideout.</summary>
+    public void SentryPlaced(string hideout, string decor, string placer)
+    {
+        lock (gate)
+        {
+            var s = Get(hideout);
+            if (s.Sentries.TryGetValue(decor, out var was) && was == placer) return;
+            s.Sentries[decor] = placer;
+            Save();
+        }
+    }
+
+    /// <summary>Sentries that are gone from this hideout: their records go too.</summary>
+    public int SentriesGone(string hideout, IEnumerable<string> decor)
+    {
+        lock (gate)
+        {
+            var s = Get(hideout);
+            int n = decor.Count(s.Sentries.Remove);
+            if (n > 0) Save();
+            return n;
+        }
+    }
+
+    /// <summary>Who put each sentry in this hideout down (a copy).</summary>
+    public Dictionary<string, string> SentryPlacers(string hideout)
+    {
+        lock (gate) return new Dictionary<string, string>(Get(hideout).Sentries);
+    }
+
+    /// <summary>A hideout's sentry placers, all at once (the shared hideout starting as a copy of another, or from scratch).</summary>
+    public void SetSentries(string hideout, Dictionary<string, string> placers)
+    {
+        lock (gate)
+        {
+            Get(hideout).Sentries = new Dictionary<string, string>(placers);
+            Save();
+        }
+    }
 
     /// <summary>You've learned who leads the next attack.</summary>
     public void LearnNext(string id)
@@ -228,13 +332,37 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
         return (long)(random.GetDouble(min, max) * 3600);
     }
 
-    public object Status(string id)
+    /// <summary>
+    /// The invasions of <paramref name="id"/> (theirs, or the shared hideout's). In the shared hideout, a defeat of its that they
+    /// defended shows their own report (<paramref name="player"/>'s): what was taken from them, which the shared one can't say.
+    /// </summary>
+    public object Status(string id, string? player = null)
     {
         lock (gate)
         {
             var s = Get(id);
             if (s.NextSeed == 0) { s.NextSeed = NewSeed(); Save(); }
-            return new { Invaded = Now >= s.NextInvasion, s.NextInvasion, Now, s.Wins, s.Losses, s.EndlessBest, s.NextSeed, Known = s.KnownSeed == s.NextSeed, History = s.History.TakeLast(10).ToList(), Defeat = s.LastDefeat is { Seen: false } ? s.LastDefeat : null };
+            var defeat = s.LastDefeat is { Seen: false } ? s.LastDefeat : null;
+            if (player != null && player != id)
+            {
+                // The shared hideout's: its defenders see their own report of that fall (once); anyone else sees its own, once.
+                var own = Get(player).LastDefeat is { Seen: false } o ? o : null;
+                var shared = s.LastDefeat;
+                if (own != null && shared != null && SameFall(own, shared)) defeat = own;
+                else if (shared is { Seen: false } && !shared.Defenders.Contains(player) && !shared.SeenBy.Contains(player)) defeat = shared;
+                else defeat = null;
+            }
+            return new { Invaded = Now >= s.NextInvasion, s.NextInvasion, Now, s.Wins, s.Losses, s.EndlessBest, s.ShuttersDown, s.NextSeed, Known = s.KnownSeed == s.NextSeed, History = s.History.TakeLast(10).ToList(), Defeat = defeat };
+        }
+    }
+
+    /// <summary>Only when <paramref name="id"/>'s next invasion is, or that it's being invaded now: nothing's changed by asking.</summary>
+    public object Brief(string id)
+    {
+        lock (gate)
+        {
+            var s = Get(id);
+            return new { Invaded = Now >= s.NextInvasion, s.NextInvasion };
         }
     }
 
@@ -248,13 +376,27 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
         }
     }
 
-    /// <summary>The game's shown what they took: it's not shown again.</summary>
-    public void DefeatSeen(string id)
+    // A defender's own report of the shared hideout's fall is written as their raid ends, the shared one as the siege is lost:
+    // moments apart, either way round.
+    private static bool SameFall(SiegeDefeatReport own, SiegeDefeatReport shared) => Math.Abs(own.When - shared.When) <= 600;
+
+    /// <summary>
+    /// The game's shown <paramref name="player"/> what they took: it's not shown again. In the shared hideout
+    /// (<paramref name="state"/> is its), its fall is marked seen by them alone, and their own report of it with it.
+    /// </summary>
+    public void DefeatSeen(string state, string player)
     {
         lock (gate)
         {
-            if (Get(id).LastDefeat is not { } last || last.Seen) return;
-            last.Seen = true;
+            var own = Get(player).LastDefeat;
+            if (state != player)
+            {
+                var shared = Get(state).LastDefeat;
+                if (shared != null && !shared.SeenBy.Contains(player)) shared.SeenBy.Add(player);
+                // Only theirs of the same fall: one of their own hideout's still waits for the menu.
+                if (own is { Seen: false } && shared != null && SameFall(own, shared)) own.Seen = true;
+            }
+            else if (own is { Seen: false }) own.Seen = true;
             Save();
         }
     }
@@ -302,11 +444,13 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
         }
     }
 
-    public void Finish(MongoId session, SiegeResultData result)
+    public void Finish(MongoId session, SiegeResultData result) => Finish(session.ToString(), result);
+
+    public void Finish(string id, SiegeResultData result)
     {
         lock (gate)
         {
-            var s = Get(session.ToString());
+            var s = Get(id);
             s.LastTier = result.Tier;
             s.LastDifficulty = Math.Clamp(result.Difficulty, 0, 3);
             if (result.Victory)
@@ -337,18 +481,51 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
         }
     }
 
-    /// <summary>The oldest gun they've kept, now on its way back into a siege.</summary>
+    /// <summary>The oldest gun they've kept, now on its way back into a siege (kept aside until the siege says how it went).</summary>
     public SiegeStolenGun? TakeStolen(string id)
     {
         lock (gate)
         {
             var s = Get(id);
-            if (s.Stolen.Count == 0) return null;
+            // One still out from a siege that never said how it went (the game closed): theirs again, first in line.
+            bool changed = PutBackOut(s);
+            if (s.Stolen.Count == 0)
+            {
+                if (changed) Save();
+                return null;
+            }
             var gun = s.Stolen[0];
             s.Stolen.RemoveAt(0);
+            s.StolenOut = gun;
             Save();
             return gun;
         }
+    }
+
+    /// <summary>
+    /// How it went for the one who brought a stolen gun back: killed, it's on his body for you to take, and gone from here;
+    /// never came, or got away, and they've still got it.
+    /// </summary>
+    public void StolenSettled(string id, bool carrierDown)
+    {
+        lock (gate)
+        {
+            var s = Get(id);
+            if (s.StolenOut is null) return;
+            string name = s.StolenOut.Name;
+            if (carrierDown) s.StolenOut = null;
+            else PutBackOut(s);
+            Save();
+            logger.Info(carrierDown ? $"Hideout Last Stand: the one with the {name} was killed: it's yours to take off him." : $"Hideout Last Stand: the {name} wasn't taken back: they keep it for another siege.");
+        }
+    }
+
+    private static bool PutBackOut(SiegeProfileState s)
+    {
+        if (s.StolenOut is null) return false;
+        s.Stolen.Insert(0, s.StolenOut);
+        s.StolenOut = null;
+        return true;
     }
 
     public List<SiegeDamage> Damage(string id)
@@ -378,6 +555,53 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
             }
             Save();
             logger.Info($"Hideout Last Stand: the siege broke {broke.Count} things; {s.Damage.Count} to repair.");
+        }
+    }
+
+    public string? Areas(string id)
+    {
+        lock (gate) return Get(id).Areas;
+    }
+
+    public void SetAreas(string id, string? areas)
+    {
+        lock (gate)
+        {
+            var s = Get(id);
+            if (s.Areas == areas) return;
+            s.Areas = areas;
+            Save();
+        }
+    }
+
+    /// <summary>
+    /// This player's to be told about Surveillance up to <paramref name="level"/>: marked so, and how far they'd been told
+    /// before (in one go, so two asking at once can't both tell them).
+    /// </summary>
+    public int TellSurveillance(string id, int level)
+    {
+        lock (gate)
+        {
+            var s = Get(id);
+            int told = s.SurveillanceTold;
+            if (level <= told) return told;
+            s.SurveillanceTold = level;
+            Save();
+            return told;
+        }
+    }
+
+    public bool ShuttersDown(string id)
+    {
+        lock (gate) return Get(id).ShuttersDown;
+    }
+
+    public void SetShuttersDown(string id, bool down)
+    {
+        lock (gate)
+        {
+            Get(id).ShuttersDown = down;
+            Save();
         }
     }
 
@@ -422,8 +646,11 @@ public sealed class SiegeRouter(JsonUtil json, SiegeStore store, SiegeRackGear g
     }),
     new RouteAction<SiegeModeData>(SiegeIds.RouteMode, (_, data, session, _, _) =>
     {
-        SiegePlayModes.Set(session.ToString(), data.Mode);
-        return new ValueTask<string>("{}");
+        SiegePlayModes.Set(session.ToString(), data.Mode, data.InShared == true);
+        // A siege of the shared hideout from someone who isn't in it (the server put them out): the game's told, and doesn't start.
+        bool refused = (data.Mode == SiegePlayModes.Shared && !SiegePlayModes.IsShared(session.ToString()))
+            || (data.InShared == true && !SiegePlayModes.OwnInShared(session.ToString()));
+        return new ValueTask<string>(refused ? "{\"Refused\":true}" : "{}");
     }),
     new RouteAction<SiegeGearData>(SiegeIds.RouteGear, (_, data, session, _, _) =>
     {
@@ -438,15 +665,27 @@ public sealed class SiegeRouter(JsonUtil json, SiegeStore store, SiegeRackGear g
         gear.Opened(session.ToString());
         return new ValueTask<string>(JsonSerializer.Serialize(new { Box = box }));
     }),
-    new RouteAction<SiegeEmptyData>(SiegeIds.RouteState, (_, _, session, _, _) => new ValueTask<string>(JsonSerializer.Serialize(store.Status(session.ToString())))),
+    new RouteAction<SiegeHelloData>(SiegeIds.RouteState, (_, data, session, _, _) =>
+    {
+        string me = session.ToString();
+        SiegeLang.Said(me, data.Language);
+        // Inside the shared hideout, it's that one's invasions you see; with it, the other hideout's next invasion (your own
+        // inside it, the shared one's outside), so the menu shows both without going into either.
+        bool inside = SharedHideout.IsInside(me);
+        var answer = JsonSerializer.SerializeToNode(store.Status(SharedHideout.StateId(me), me))!.AsObject();
+        if (inside || SharedHideout.Exists) answer["Other"] = JsonSerializer.SerializeToNode(store.Brief(inside ? me : SharedHideout.Id));
+        answer["OtherShared"] = !inside;
+        return new ValueTask<string>(answer.ToJsonString());
+    }),
     new RouteAction<SiegeEmptyData>(SiegeIds.RouteDefeatSeen, (_, _, session, _, _) =>
     {
-        store.DefeatSeen(session.ToString());
+        // Inside the shared hideout, its fall (seen by them alone) and their own report of it; outside, their own.
+        store.DefeatSeen(SharedHideout.StateId(session.ToString()), session.ToString());
         return new ValueTask<string>("{}");
     }),
     new RouteAction<SiegeEmptyData>(SiegeIds.RouteTrigger, (_, _, session, _, _) =>
     {
-        store.Trigger(session.ToString());
+        store.Trigger(SharedHideout.StateId(session.ToString()));
         return new ValueTask<string>("{}");
     }),
     new RouteAction<SiegeResultData>(SiegeIds.RouteResult, (_, data, session, _, _) =>
@@ -458,9 +697,19 @@ public sealed class SiegeRouter(JsonUtil json, SiegeStore store, SiegeRackGear g
             string owner = SiegeOwners.SiegeOf(session.ToString());
             if (SiegeOwners.Finished(owner, data.Victory))
             {
+                // The stolen gun that came back this siege, whatever kind of siege it was.
+                store.StolenSettled(owner, data.Carrier is null or "down");
                 // Your own siege doesn't count towards your invasions. Endless keeps your best, and what's in the stash
                 // boxes if you leave standing; practice keeps nothing.
-                if (SiegePlayModes.IsEndless(owner))
+                if (SiegePlayModes.IsShared(owner))
+                {
+                    // The shared hideout's: its own invasions and losses, and each player in it paid as usual.
+                    store.Finish(SharedHideout.Id, data);
+                    gear.Settle(owner, data.Victory);
+                    objectives.Settle(new MongoId(owner), data, SiegeOwners.PlayersOf(owner), SharedHideout.Id);
+                    if (!data.Victory) SharedHideout.Overrun(data.Tier, session.ToString(), SiegeOwners.PlayersOf(owner));
+                }
+                else if (SiegePlayModes.IsEndless(owner))
                 {
                     store.EndlessOver(owner, data.Victory ? data.Waves : Math.Max(0, data.Waves - 1));
                     gear.Settle(owner, data.Victory);

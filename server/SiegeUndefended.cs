@@ -136,7 +136,7 @@ public sealed class SiegeUndefended(ItemHelper itemHelper, HandbookHelper handbo
         {
             // With Vagabond you can only defend from home, so a raid while they're in is one you left it to them.
             if (!store.CameWhileAway(id, started, Vagabond)) return;
-            var taken = Pick(pmc);
+            var taken = Pick(pmc, SiegeKinds.Away, session.ToString());
             stolen.Keep(id, pmc, taken);
             SiegeLoot.Remove(pmc, taken);
             Settle(session, pmc, taken, SiegeKinds.Away);
@@ -150,16 +150,27 @@ public sealed class SiegeUndefended(ItemHelper itemHelper, HandbookHelper handbo
     private static int Level(PmcData pmc, HideoutAreas area) => pmc.Hideout?.Areas?.FirstOrDefault(a => a.Type == area)?.Level ?? 0;
 
     // The most valuable things that fit within their share, best first; something too valuable to fit is left.
-    private List<SiegeLoot.Candidate> Pick(PmcData pmc)
+    // Out on a raid with your shutters built and set to come down (from the tablet): they take half as much.
+    private double ShareFor(PmcData pmc, string kind, string id)
+    {
+        double share = Share(store.UndefendedPercent, Level(pmc, HideoutAreas.Security));
+        if (kind == SiegeKinds.Away && store.ShuttersDown(id) && SiegeProjects.Has(pmc, "6a5e6e1e00000000000e0007")) share *= .5;
+        return share;
+    }
+
+    private List<SiegeLoot.Candidate> Pick(PmcData pmc, string kind, string id)
     {
         var all = SiegeLoot.Candidates(pmc, itemHelper, handbook);
-        double budget = all.Sum(c => c.Worth) * Share(store.UndefendedPercent, Level(pmc, HideoutAreas.Security)), spent = 0;
+        double budget = all.Sum(c => c.Worth) * ShareFor(pmc, kind, id), spent = 0;
         var picked = new List<SiegeLoot.Candidate>();
+        var ids = new HashSet<string>();
         foreach (var c in all)
         {
             if (picked.Count >= MostThings) break;
-            if (spent + c.Worth > budget) continue;
+            // Part of one already taken (the rounds in a loaded gun), or holding one: taken once, not twice.
+            if (spent + c.Worth > budget || c.Ids.Overlaps(ids)) continue;
             picked.Add(c);
+            ids.UnionWith(c.Ids);
             spent += c.Worth;
         }
         return picked;
@@ -168,17 +179,18 @@ public sealed class SiegeUndefended(ItemHelper itemHelper, HandbookHelper handbo
     private void Settle(MongoId session, PmcData pmc, List<SiegeLoot.Candidate> taken, string kind)
     {
         int security = Level(pmc, HideoutAreas.Security);
-        double share = Share(store.UndefendedPercent, security);
+        double share = ShareFor(pmc, kind, session.ToString());
         var report = new SiegeDefeatReport
         {
             Kind = kind, Share = share, Security = security, MostTaken = MostThings,
-            Taken = taken.Select(t => new SiegeTaken { Name = itemHelper.GetItemName(t.Item.Template), Worth = Math.Round(t.Worth) }).ToList(),
+            Taken = taken.Select(t => new SiegeTaken { Name = SiegeLang.Item(session.ToString(), t.Item.Template, itemHelper.GetItemName(t.Item.Template)), Worth = Math.Round(t.Worth) }).ToList(),
         };
         store.Undefended(session.ToString(), report);
-        string what = taken.Count == 0 ? "nothing worth taking" : string.Join(", ", report.Taken.Select(t => t.Name));
-        string how = kind == SiegeKinds.Declined ? "You let them in." : "They came while you were out on a raid, and nobody was home to stop them.";
+        string id = session.ToString();
+        string what = taken.Count == 0 ? SiegeLang.T(id, "mail.nothingWorth") : string.Join(", ", report.Taken.Select(t => t.Name));
+        string how = SiegeLang.T(id, kind == SiegeKinds.Declined ? "mail.letIn" : "mail.away");
         mail.SendDirectNpcMessageToPlayer(session, "54cb50c76803fa8b248b4571", MessageType.MessageWithItems,
-            $"{how} They went through your stash, weapon racks and mannequins and took {what}.", new List<Item>(), 604800);
+            SiegeLang.T(id, "mail.undefended", how, what), new List<Item>(), 604800);
         logger.Info($"Hideout Last Stand: hideout {(kind == SiegeKinds.Declined ? "given up" : "raided while away")}, {share:P0} of it at Security {security}: {what}.");
     }
 
@@ -188,7 +200,7 @@ public sealed class SiegeUndefended(ItemHelper itemHelper, HandbookHelper handbo
         if (!store.IsInvaded(session)) return new { Ids = Array.Empty<string>(), Invaded = false };
         var pmc = profiles.GetPmcProfile(new MongoId(session));
         if (pmc is null) return new { Ids = Array.Empty<string>(), Invaded = false };
-        var picked = Pick(pmc);
+        var picked = Pick(pmc, SiegeKinds.Declined, session);
         offered[session] = picked;
         // What each is, with what's on it, for keeping the guns once they're gone.
         offeredTrees[session] = pmc.Inventory!.Items!.Where(i => picked.Any(p => p.Ids.Contains(i.Id.ToString()))).ToList();

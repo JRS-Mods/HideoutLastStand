@@ -8,6 +8,7 @@ using SPTarkov.Server.Core.Models.Common;
 using SPTarkov.Server.Core.Models.Eft.Common;
 using SPTarkov.Server.Core.Models.Eft.Common.Tables;
 using SPTarkov.Server.Core.Models.Eft.Profile;
+using SPTarkov.Server.Core.Models.Enums.Hideout;
 using SPTarkov.Server.Core.Models.Utils;
 using SPTarkov.Server.Core.Servers;
 using SPTarkov.Server.Core.Services;
@@ -37,7 +38,7 @@ public sealed class SiegeGearData : SPTarkov.Server.Core.Models.Utils.IRequestDa
 /// </summary>
 [Injectable(InjectionType.Singleton, TypePriority = OnLoadOrder.PostLoad + 50)]
 public sealed class SiegeRackGear(ProfileHelper profiles, SaveServer saves, SPTarkov.Server.Core.Helpers.Items.ItemHelper itemHelper, ICloner cloner,
-    InventoryHelper inventoryHelper, SPTarkov.Server.Core.Services.Commerce.MailSendService mail, SiegeStore store, ISptLogger<SiegeRackGear> logger) : IOnLoad
+    SPTarkov.Server.Core.Services.Commerce.MailSendService mail, SiegeStore store, ISptLogger<SiegeRackGear> logger) : IOnLoad
 {
     private const string WeaponRack = "24", SecondRack = "25", GearStands = "26";
     private const int MagazinesPerGun = 4, MostMagazines = 16;
@@ -148,10 +149,33 @@ public sealed class SiegeRackGear(ProfileHelper profiles, SaveServer saves, SPTa
         var map = new Dictionary<string, MongoId>();
         var loot = new List<SpawnpointTemplate>();
         foreach (var root in roots) loot.Add(Copy(root, children, map, mannequins.GetValueOrDefault(root)));
+        int own = loot.Count;
+        // A siege of the shared hideout: everyone else's things on its racks and stands come in too, each copy noted as theirs.
+        // Not for an endless of your own in it: what you lose there is yours alone (a practice puts it all back anyway).
+        var whose = new Dictionary<string, string>();
+        string me = session.ToString();
+        if (SharedHideout.IsInside(me) && (!SiegePlayModes.OwnInShared(me) || SiegePlayModes.IsPractice(me)))
+            foreach (var (owner, area, box, items) in SharedHideout.OthersRackKit(session.ToString()))
+            {
+                var theirs = items.Where(i => i.ParentId is not null).ToLookup(i => i.ParentId!);
+                var before = new HashSet<string>(map.Keys);
+                foreach (var top in theirs[box])
+                {
+                    if (area != HideoutAreas.EquipmentPresetsStand) { loot.Add(Copy(top, theirs, map, 0)); continue; }
+                    char number = (top.SlotId ?? "").LastOrDefault();
+                    foreach (var worn in theirs[top.Id.ToString()].Where(i => i.SlotId is not null && GearSlots.Contains(i.SlotId)))
+                        loot.Add(Copy(worn, theirs, map, char.IsDigit(number) ? number - '0' : 1));
+                }
+                foreach (var copy in map.Keys) if (!before.Contains(copy)) whose[copy] = owner;
+            }
         location.Loot = (location.Loot ?? []).Concat(loot).ToList();
-        copies[session.ToString()] = map;
-        logger.Info($"Hideout Last Stand: {loot.Count} things brought in from your racks and gear stands, with spare magazines from your stash.");
+        lock (copies) { copies[session.ToString()] = map; owners[session.ToString()] = whose; }
+        logger.Info($"Hideout Last Stand: {own} things brought in from your racks and gear stands, with spare magazines from your stash" +
+                    (loot.Count > own ? $", and {loot.Count - own} of the other players' from the shared hideout's." : "."));
     }
+
+    // A siege of the shared hideout: whose each copy from someone else's racks is (by copy id), by whose siege it is.
+    private static readonly Dictionary<string, Dictionary<string, string>> owners = new();
 
     // Fullest first, from the top level of the stash: anything inside a case or a rig stays where you put it.
     private IEnumerable<Item> SpareMagazines(BotBaseInventory inventory, ILookup<string, Item> children, List<Item> roots)
@@ -202,7 +226,7 @@ public sealed class SiegeRackGear(ProfileHelper profiles, SaveServer saves, SPTa
         var newIds = new Dictionary<string, MongoId>();
         void Visit(Item item)
         {
-            var id = new MongoId(SiegeIds.GearPrefix + mannequin + (copiesMade++).ToString("x15"));
+            var id = new MongoId(SiegeIds.GearPrefix + mannequin + (Interlocked.Increment(ref copiesMade) - 1).ToString("x15"));
             newIds[item.Id.ToString()] = id;
             map[id.ToString()] = item.Id;
             if (item.Upd?.SpawnedInSession != true) lock (notFound) notFound.Add(id.ToString());
@@ -233,13 +257,22 @@ public sealed class SiegeRackGear(ProfileHelper profiles, SaveServer saves, SPTa
         var inventory = pmc?.Inventory;
         bool changed = false;
         // A friend helping has no racks here: their game says only what's in their stash box.
+        Dictionary<string, MongoId>? map = null;
+        Dictionary<string, string>? whose = null;
+        if (data.Untouched is not null) lock (copies) { copies.Remove(session.ToString(), out map); owners.Remove(session.ToString(), out whose); }
         if (data.Untouched is null) { }
-        else if (!copies.Remove(session.ToString(), out var map))
+        else if (map is null)
             logger.Info("Hideout Last Stand: told what's still on your racks, but nothing was brought in for this raid (or it's been settled already).");
         else
         {
             var untouched = new HashSet<string>(data.Untouched ?? []);
-            var gone = map.Where(pair => !untouched.Contains(pair.Key)).Select(pair => pair.Value.ToString()).ToHashSet();
+            // Other players' things (a siege of the shared hideout): from them, wherever they keep them.
+            foreach (var group in map.Where(pair => !untouched.Contains(pair.Key) && whose != null && whose.ContainsKey(pair.Key)).GroupBy(pair => whose![pair.Key]))
+            {
+                int taken = SharedHideout.TakeFromRacks(group.Key, group.Select(pair => pair.Value.ToString()).ToHashSet());
+                logger.Info($"Hideout Last Stand: {taken} of {group.Key}'s things taken from the shared hideout's racks in the siege.");
+            }
+            var gone = map.Where(pair => !untouched.Contains(pair.Key) && (whose == null || !whose.ContainsKey(pair.Key))).Select(pair => pair.Value.ToString()).ToHashSet();
             if (gone.Count == 0 || inventory?.Items is null)
                 logger.Info($"Hideout Last Stand: everything from your racks is still there ({untouched.Count} untouched).");
             else
@@ -306,7 +339,7 @@ public sealed class SiegeRackGear(ProfileHelper profiles, SaveServer saves, SPTa
                 items.AddRange(fresh);
             }
             if (items.Count == 0) continue;
-            mail.SendSystemMessageToPlayer(new MongoId(session), "The hideout held after you went down. Here's what you'd put in your stash box.", items, 604800);
+            mail.SendSystemMessageToPlayer(new MongoId(session), SiegeLang.T(session, "mail.stashBox"), items, 604800);
             logger.Info($"Hideout Last Stand: the hideout held: {session} gets the {box.Count} things from their stash box by message.");
         }
     }
@@ -351,39 +384,28 @@ public sealed class SiegeRackGear(ProfileHelper profiles, SaveServer saves, SPTa
         return trees;
     }
 
-    private static readonly System.Reflection.MethodInfo? StashMap = AccessTools.Method(typeof(InventoryHelper), "GetStashSlotMap");
-
-    // Into the real stash, each thing with new ids (so nothing you had can be doubled), wherever there's room. What won't
-    // fit comes by message instead, so nothing's lost.
+    // By message, each thing with new ids (so nothing you had can be doubled): never straight into the stash, so a full
+    // stash can't turn any of it away or stop the game taking it. Collected from the messages, it goes where there's room.
     private bool IntoStash(MongoId session, PmcData pmc, List<List<Item>> trees)
     {
-        if (pmc.Inventory?.Items is null || pmc.Inventory.Stash is null || StashMap is null) return false;
+        if (pmc.Inventory?.Stash is null) return false;
         string stash = pmc.Inventory.Stash.Value.ToString();
-        var room = StashMap.Invoke(inventoryHelper, [pmc]) as int[,];
-        if (room is null) { logger.Warning("Hideout Last Stand: couldn't size up your stash, so what you put away comes by message."); }
         var kept = new List<string>();
-        var overflow = new List<Item>();
-        var parcel = new MongoId();
+        var parcel = new List<Item>();
+        var holder = new MongoId();
         foreach (var tree in trees)
         {
             if (tree.Any(item => !Known(item.Template))) { logger.Warning($"Hideout Last Stand: skipped something put away whose item isn't known ({tree[0].Template})."); continue; }
             var fresh = Renumbered(tree, stash);
+            fresh[0].ParentId = holder.ToString();
+            fresh[0].SlotId = "main";
             fresh[0].Location = null;
-            var spot = room is null ? null : inventoryHelper.PlaceItemInContainer(room, fresh, stash, "hideout");
-            if (spot?.Success == true) pmc.Inventory.Items.AddRange(fresh);
-            else
-            {
-                fresh[0].ParentId = parcel.ToString();
-                fresh[0].SlotId = "main";
-                fresh[0].Location = null;
-                overflow.AddRange(fresh);
-            }
+            parcel.AddRange(fresh);
             kept.Add(itemHelper.GetItemName(tree[0].Template));
         }
-        if (overflow.Count > 0)
-            mail.SendSystemMessageToPlayer(session, "Your stash was full, so here's what you put away in the siege that wouldn't fit.", overflow, 604800);
-        logger.Info($"Hideout Last Stand: put away in your stash from the siege: {(kept.Count == 0 ? "nothing" : string.Join(", ", kept))}{(overflow.Count > 0 ? " (some by message: the stash was full)" : "")}.");
-        return kept.Count > 0;
+        if (parcel.Count > 0) mail.SendSystemMessageToPlayer(session, SiegeLang.T(session.ToString(), "mail.stashKept"), parcel, 604800);
+        logger.Info($"Hideout Last Stand: sent by message from the siege's stash box: {(kept.Count == 0 ? "nothing" : string.Join(", ", kept))}.");
+        return false;
     }
 
     private bool Known(MongoId template)
@@ -410,8 +432,12 @@ public sealed class SiegeRackGear(ProfileHelper profiles, SaveServer saves, SPTa
     private static void AfterPmcRaid(MongoId sessionId, SptProfile fullServerProfile, bool isDead, string locationName)
     {
         if (!string.Equals(locationName, SiegeIds.LocationId, StringComparison.OrdinalIgnoreCase)) return;
-        try { instance?.DropTheBox(sessionId, fullServerProfile.CharacterData?.PmcData); }
-        catch (Exception e) { instance?.Warn("Hideout Last Stand: couldn't put the stash box's things away: " + e); }
+        // A practice puts back everything you went in with, and nothing else: sent on as well, the box's things were doubled.
+        if (!SiegePlayModes.WillPutBack(sessionId.ToString()))
+        {
+            try { instance?.DropTheBox(sessionId, fullServerProfile.CharacterData?.PmcData); }
+            catch (Exception e) { instance?.Warn("Hideout Last Stand: couldn't put the stash box's things away: " + e); }
+        }
         try { instance?.NotFoundInRaid(fullServerProfile.CharacterData?.PmcData); }
         catch (Exception e) { instance?.Warn("Hideout Last Stand: couldn't put back what wasn't found in raid: " + e); }
         try { instance?.Renumber(fullServerProfile.CharacterData?.PmcData); }

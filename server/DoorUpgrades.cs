@@ -28,12 +28,34 @@ public sealed record DoorUpgrade(string Id, string Name, string Description, int
     public MongoId Key => new(Id);
     // Where it's built: the front door, the Security station, or a repair where the damage is.
     public string Place { get; init; } = "door";
+    // A room of the siege's (SiegeRooms) it's built in instead, when Hideout Extensions is there to build the room.
+    public string? Room { get; init; }
     // One that has to be built first.
     public string? After { get; init; }
     // For a repair: the kind of damage it puts right.
     public string? Repairs { get; init; }
     // Listed, but not buildable yet: what it does isn't in this version.
     public bool Soon { get; init; }
+    // One you can have again once it's done (the tablet): asked for, not built.
+    public bool Order { get; init; }
+    // Its lines in the locale files: "project.reinforced_front_door.name" and ".description".
+    public string Words => "project." + Name.ToLowerInvariant().Replace(' ', '_');
+    public string NameIn(string language) => SiegeLang.Find(language, Words + ".name") ?? Name;
+    public string DescriptionIn(string language) => SiegeLang.Find(language, Words + ".description") ?? Description;
+    // How long it takes on this server (SiegeBuildTime).
+    public long TakesSeconds => SiegeBuildTime.Of(Seconds);
+}
+
+/// <summary>
+/// How long a build of the siege's takes: as long as it says, or less when the server's hideout config shortens builds
+/// (SPT's "overrideBuildTimeSeconds" in SPT_Data/configs/hideout.json, -1 when it doesn't). That shortens the game's own
+/// areas, so it shortens ours too: the front door's upgrades, the Security unlocks, repairs and the Surveillance levels.
+/// </summary>
+public static class SiegeBuildTime
+{
+    public static int Override { get; set; } = -1;
+
+    public static long Of(long seconds) => Override >= 0 ? Math.Min(seconds, Override) : seconds;
 }
 
 /// <summary>
@@ -63,6 +85,8 @@ public static class DoorUpgrades
 
     public static bool Built(PmcData pmc, DoorUpgrade upgrade)
     {
+        // One the siege's areas stand for now: built once the area's that far up.
+        if (SiegeAreas.Unlocks.TryGetValue(upgrade.Id, out var at)) return SiegeAreas.Level(pmc, at.Area) >= at.Level;
         var progress = Progress(pmc, upgrade);
         return progress != null && (progress.Completed == true || (progress.ImproveCompleteTimestamp is long done && done > 0 && done <= Now));
     }
@@ -75,12 +99,12 @@ public static class DoorUpgrades
         return level;
     }
 
-    public static string? Locked(PmcData pmc, DoorUpgrade upgrade)
+    public static string? Locked(PmcData pmc, DoorUpgrade upgrade, string language = "en")
     {
         int index = Array.IndexOf(All, upgrade);
-        if (index > 0 && !Built(pmc, All[index - 1])) return $"Build the {All[index - 1].Name.ToLowerInvariant()} first";
+        if (index > 0 && !Built(pmc, All[index - 1])) return SiegeLang.In(language, "locked.after", All[index - 1].NameIn(language).ToLowerInvariant());
         int security = pmc.Hideout?.Areas?.FirstOrDefault(a => a.Type == HideoutAreas.Security)?.Level ?? 0;
-        if (security < upgrade.Security) return $"Needs Security level {upgrade.Security}";
+        if (security < upgrade.Security) return SiegeLang.In(language, "locked.security", upgrade.Security);
         return null;
     }
 }
@@ -102,7 +126,7 @@ public sealed class DoorRouter(JsonUtil json, ProfileHelper profiles) : StaticRo
             string state = pmc != null && DoorUpgrades.Built(pmc, u) ? "built" : progress != null ? "building" : "none";
             return new Dictionary<string, object?>
             {
-                ["id"] = u.Id, ["name"] = u.Name, ["description"] = u.Description, ["security"] = u.Security, ["seconds"] = u.Seconds,
+                ["id"] = u.Id, ["name"] = u.Name, ["description"] = u.Description, ["security"] = u.Security, ["seconds"] = u.TakesSeconds,
                 ["cost"] = u.Cost.Select(c => new Dictionary<string, object> { ["template"] = c.Template, ["count"] = c.Count }).ToList(),
                 ["state"] = state, ["completeAt"] = progress?.ImproveCompleteTimestamp ?? 0,
                 ["locked"] = pmc != null && state == "none" ? DoorUpgrades.Locked(pmc, u) : null,
@@ -142,16 +166,21 @@ public sealed class DoorUpgradePatch : AbstractPatch
         var damage = store?.Damage(sessionId.ToString()) ?? [];
         // A repair finished since: done with, so it can be started again.
         if (SiegeProjects.Settle(pmcData, damage)) store?.SetDamage(sessionId.ToString(), damage);
-        string? refused = Refusal(pmcData, upgrade, request.Items ?? new List<HideoutItem>(), damage);
+        // A tablet that's ready goes out before another's ordered.
+        SiegeTabletItem.Instance?.Deliver(pmcData, sessionId);
+        string language = SiegeLang.Of(sessionId.ToString());
+        string? refused = Refusal(pmcData, upgrade, request.Items ?? new List<HideoutItem>(), damage, language);
         if (refused != null)
         {
             log?.Warning($"[HideoutSiege] Didn't start the {upgrade.Name.ToLowerInvariant()}: {refused}.");
-            __result = responses.AppendErrorToOutput(output, upgrade.Name + ": " + refused);
+            __result = responses.AppendErrorToOutput(output, upgrade.NameIn(language) + ": " + refused);
             return false;
         }
         foreach (HideoutItem handed in request.Items ?? new List<HideoutItem>())
         {
-            Item item = pmcData.Inventory!.Items!.First(i => i.Id == handed.Id);
+            // Gone already (the same thing handed in twice): nothing more to take.
+            Item? item = pmcData.Inventory!.Items!.FirstOrDefault(i => i.Id == handed.Id);
+            if (item is null) continue;
             if (payments.IsMoneyTpl(item.Template) && item.Upd?.StackObjectsCount is double stack && stack > (handed.Count ?? 0))
             {
                 item.Upd.StackObjectsCount -= handed.Count ?? 0;
@@ -159,33 +188,34 @@ public sealed class DoorUpgradePatch : AbstractPatch
             }
             inventory.RemoveItem(pmcData, item.Id, sessionId, output);
         }
-        var started = new HideoutImprovement { Completed = false, ImproveCompleteTimestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + upgrade.Seconds };
+        var started = new HideoutImprovement { Completed = false, ImproveCompleteTimestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + upgrade.TakesSeconds };
         pmcData.Hideout!.Improvements ??= new Dictionary<MongoId, HideoutImprovement>();
         pmcData.Hideout.Improvements[upgrade.Key] = started;
         output.ProfileChanges[sessionId].Improvements ??= new Dictionary<MongoId, HideoutImprovement>();
         output.ProfileChanges[sessionId].Improvements![upgrade.Key] = started;
-        log?.Info($"[HideoutSiege] Building the {upgrade.Name.ToLowerInvariant()} (ready in {upgrade.Seconds / 3600.0:0.##} h).");
+        log?.Info($"[HideoutSiege] Building the {upgrade.Name.ToLowerInvariant()} (ready in {upgrade.TakesSeconds / 60.0:0.#} min).");
         __result = output;
         return false;
     }
 
-    private static string? Refusal(PmcData pmc, DoorUpgrade upgrade, List<HideoutItem> handed, List<SiegeDamage> damage)
+    private static string? Refusal(PmcData pmc, DoorUpgrade upgrade, List<HideoutItem> handed, List<SiegeDamage> damage, string language)
     {
-        if (DoorUpgrades.Progress(pmc, upgrade) != null) return DoorUpgrades.Built(pmc, upgrade) ? "it's already built" : "it's already being built";
-        string? locked = SiegeProjects.Locked(pmc, upgrade, damage);
+        if (DoorUpgrades.Progress(pmc, upgrade) != null) return SiegeLang.In(language, DoorUpgrades.Built(pmc, upgrade) ? "refused.built" : "refused.building");
+        string? locked = SiegeProjects.Locked(pmc, upgrade, damage, language);
         if (locked != null) return locked;
         var cost = SiegeProjects.Cost(upgrade, damage);
         var given = new Dictionary<MongoId, double>();
         foreach (HideoutItem h in handed)
         {
             Item? item = pmc.Inventory?.Items?.FirstOrDefault(i => i.Id == h.Id);
-            if (item == null) return "an item you chose is gone";
-            if (cost.All(c => new MongoId(c.Template) != item.Template)) return $"{item.Template} isn't part of its cost";
-            double count = payments!.IsMoneyTpl(item.Template) ? h.Count ?? 0 : item.Upd?.StackObjectsCount ?? 1;
+            if (item == null) return SiegeLang.In(language, "refused.gone");
+            if (cost.All(c => new MongoId(c.Template) != item.Template)) return SiegeLang.In(language, "refused.notCost", item.Template);
+            // Money counts for what's asked of the stack, never more than it holds (all of it is taken then).
+            double count = payments!.IsMoneyTpl(item.Template) ? Math.Min(h.Count ?? 0, item.Upd?.StackObjectsCount ?? 1) : item.Upd?.StackObjectsCount ?? 1;
             given[item.Template] = given.GetValueOrDefault(item.Template) + count;
         }
         foreach (var (template, count) in cost)
-            if (given.GetValueOrDefault(new MongoId(template)) < count) return $"not enough of {template} handed over";
+            if (given.GetValueOrDefault(new MongoId(template)) < count) return SiegeLang.In(language, "refused.notEnough", template);
         return null;
     }
 }
@@ -195,7 +225,7 @@ public sealed class DoorPatches(IEnumerable<IRuntimePatch> patches) : IOnLoad
 {
     public Task OnLoadAsync(CancellationToken cancellationToken)
     {
-        foreach (IRuntimePatch patch in patches.Where(p => p is DoorUpgradePatch)) patch.Enable();
+        foreach (IRuntimePatch patch in patches.Where(p => p is DoorUpgradePatch or SurveillanceBuiltPatch)) patch.Enable();
         return Task.CompletedTask;
     }
 }

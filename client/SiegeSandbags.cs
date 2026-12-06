@@ -35,20 +35,20 @@ namespace HideoutSiege
             yaw = 0f;
             int mask = EFTHardSettings.Instance.MOVEMENT_MASK;
             Vector3 aimed = Physics.Raycast(look, out var hit, Reach, mask, QueryTriggerInteraction.Ignore) ? hit.point + hit.normal * .1f : look.GetPoint(Reach * .6f);
-            if (!Physics.Raycast(aimed + Vector3.up * .3f, Vector3.down, out var floor, 3f, mask, QueryTriggerInteraction.Ignore) || floor.normal.y < .9f) return "Not on the floor";
+            if (!Physics.Raycast(aimed + Vector3.up * .3f, Vector3.down, out var floor, 3f, mask, QueryTriggerInteraction.Ignore) || floor.normal.y < .9f) return Loc.T("place.notFloor");
             Vector3 flat = new Vector3(look.direction.x, 0f, look.direction.z);
-            if (flat.sqrMagnitude < .01f) return "Not on the floor";
+            if (flat.sqrMagnitude < .01f) return Loc.T("place.notFloor");
             yaw = Mathf.Atan2(flat.x, flat.z) * Mathf.Rad2Deg;
             at = floor.point;
             Quaternion turn = Quaternion.Euler(0f, yaw, 0f);
             Vector3 middle = at + Vector3.up * (Height / 2f + .04f);
-            if (Physics.CheckBox(middle, new Vector3(Length / 2f, Height / 2f - .02f, Depth / 2f), turn, mask, QueryTriggerInteraction.Ignore)) return "No room for sandbags there";
+            if (Physics.CheckBox(middle, new Vector3(Length / 2f, Height / 2f - .02f, Depth / 2f), turn, mask, QueryTriggerInteraction.Ignore)) return Loc.T("place.noRoom");
             // Not in a doorway, nor across a corridor: the attackers need a way through.
             Vector3 spot = at;
-            if (SiegeBreach.AllDoorCentres().Any(d => (new Vector3(d.x - spot.x, 0f, d.z - spot.z)).sqrMagnitude < FromDoors * FromDoors)) return "Too close to a door";
+            if (SiegeBreach.AllDoorCentres().Any(d => (new Vector3(d.x - spot.x, 0f, d.z - spot.z)).sqrMagnitude < FromDoors * FromDoors)) return Loc.T("place.nearDoor");
             Vector3 across = turn * Vector3.right;
             float Clear(Vector3 way) => Physics.Raycast(middle + way * (Length / 2f), way, out var wall, WayPast + .05f, mask, QueryTriggerInteraction.Ignore) ? wall.distance : WayPast + 1f;
-            if (Clear(across) < WayPast && Clear(-across) < WayPast) return "That would block the way through";
+            if (Clear(across) < WayPast && Clear(-across) < WayPast) return Loc.T("place.blocks");
             return null;
         }
 
@@ -78,7 +78,7 @@ namespace HideoutSiege
         private const string DecorName = "Hideout Siege sandbags (decor)";
 
         /// <summary>Adds sandbags to Hideout Interiors' decor panel (its Defences tab), where it's installed.</summary>
-        internal static void OfferAsDecor() => SiegeDecor.Offer(DecorKey, "Sandbags", DecorLimit, () => Look(DecorName), "Other");
+        internal static void OfferAsDecor() => SiegeDecor.Offer(DecorKey, Loc.T("decor.sandbags"), DecorLimit, () => Look(DecorName), "Other");
 
         /// <summary>
         /// In the siege's copy of the hideout, before the floor's walked: the sandbags you put in with Hideout Interiors stop

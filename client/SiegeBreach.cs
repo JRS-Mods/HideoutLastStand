@@ -143,7 +143,7 @@ namespace HideoutSiege
             foreach (var door in doors)
                 foreach (var part in (door.transform.parent ?? door.transform).GetComponentsInChildren<BallisticCollider>(true))
                 {
-                    if (part.PenetrationChance > 0f) Plugin.Log.LogInfo($"[siege] {door.transform.parent.name}: {part.name} was letting bullets through ({part.PenetrationChance:F2}).");
+                    if (part.PenetrationChance > 0f) Plugin.Log.LogInfo($"[siege] {(door.transform.parent ?? door.transform).name}: {part.name} was letting bullets through ({part.PenetrationChance:F2}).");
                     part.PenetrationChance = 0f;
                 }
         }
@@ -185,6 +185,9 @@ namespace HideoutSiege
         }
 
         internal static bool IsShut(Door door) => door.DoorState == EDoorState.Shut || door.DoorState == EDoorState.Locked;
+
+        /// <summary>Blown open by a charge: there's no shutting it.</summary>
+        internal static bool IsBlown(Door door) => door != null && (blown.Contains(door) || door.DoorState == EDoorState.Breaching);
 
         private static Vector3 Centre(Door door)
         {
@@ -365,21 +368,37 @@ namespace HideoutSiege
             Plugin.Log.LogInfo($"[siege] The front door's reinforced: it takes {level + 1} charges.");
         }
 
-        /// <summary>A charge went off on the front door and it held: the blast, but it stays shut, and a bar's gone.</summary>
-        internal static void Held(Vector3 at)
+        // The charge on this door has gone off: it's no longer there to show.
+        private static void DropCharge(Door door)
         {
-            if (front != null && charges.TryGetValue(front, out var charge))
-            {
-                Object.Destroy(charge);
-                charges.Remove(front);
-            }
+            if (door == null || !charges.TryGetValue(door, out var charge)) return;
+            if (charge != null) Object.Destroy(charge);
+            charges.Remove(door);
+        }
+
+        // What everyone sees and hears of a charge going off: the game's grenade effect (a full charge's twice over), the bang
+        // and the flash of light.
+        private static void Bang(Vector3 at, string effect = "Grenade_new", bool full = false)
+        {
             try
             {
-                if (Singleton<Systems.Effects.Effects>.Instantiated) Singleton<Systems.Effects.Effects>.Instance.EmitGrenade("Grenade_new", at, Vector3.up);
+                if (Singleton<Systems.Effects.Effects>.Instantiated)
+                {
+                    var effects = Singleton<Systems.Effects.Effects>.Instance;
+                    effects.EmitGrenade(effect, at, Vector3.up);
+                    if (full) effects.EmitGrenade(effect, at + Vector3.up * .3f, Vector3.up);
+                }
             }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] " + e.Message); }
             SiegeSounds.Play("breach");
             Plugin.Instance.StartCoroutine(SiegeLights.Flash(at));
+        }
+
+        /// <summary>A charge went off on the front door and it held: the blast, but it stays shut, and a bar's gone.</summary>
+        internal static void Held(Vector3 at)
+        {
+            DropCharge(front);
+            Bang(at);
             int half = bars.Count / 2;
             for (int i = 0; i < half && bars.Count > 0; i++)
             {
@@ -395,19 +414,8 @@ namespace HideoutSiege
         /// </summary>
         internal static void LockHeld(Vector3 at)
         {
-            var door = DoorAt(at);
-            if (door != null && charges.TryGetValue(door, out var charge))
-            {
-                if (charge != null) Object.Destroy(charge);
-                charges.Remove(door);
-            }
-            try
-            {
-                if (Singleton<Systems.Effects.Effects>.Instantiated) Singleton<Systems.Effects.Effects>.Instance.EmitGrenade("Grenade_new", at, Vector3.up);
-            }
-            catch (Exception e) { Plugin.Log.LogWarning("[siege] " + e.Message); }
-            SiegeSounds.Play("breach");
-            Plugin.Instance.StartCoroutine(SiegeLights.Flash(at));
+            DropCharge(DoorAt(at));
+            Bang(at);
             Stun(at);
         }
 
@@ -417,24 +425,19 @@ namespace HideoutSiege
             // been blown already, the wall would never come down and those in the tunnel would be stuck there.
             // Nor are your defences: one with a charge on it goes, and no door near it.
             var defence = SiegeDecor.At(at);
-            var door = defence != null || SiegeEntries.IsTunnelCharge(at) ? null : DoorAt(at);
-            if (door != null && !blown.Add(door)) return;
-            if (door != null && charges.TryGetValue(door, out var charge))
+            // A shutter down behind a door isn't instead of it: a charge on that door takes the door down and the shutter
+            // takes the blast too (it needs more than one). With only the shutter counted, the door stood shut, they shot it
+            // down for half a minute, and the shutter they'd still to get through was never gone for.
+            bool shutter = defence != null && SiegeShutters.IsShutter(defence);
+            var door = (defence != null && !shutter) || SiegeEntries.IsTunnelCharge(at) ? null : DoorAt(at);
+            if (door != null && !blown.Add(door))
             {
-                Object.Destroy(charge);
-                charges.Remove(door);
+                // That door's gone already: only a shutter there is left to take this one.
+                if (!shutter) return;
+                door = null;
             }
-            try
-            {
-                if (Singleton<Systems.Effects.Effects>.Instantiated)
-                {
-                    Singleton<Systems.Effects.Effects>.Instance.EmitGrenade("Grenade_new", at, Vector3.up);
-                    Singleton<Systems.Effects.Effects>.Instance.EmitGrenade("Grenade_new", at + Vector3.up * .3f, Vector3.up);
-                }
-            }
-            catch (Exception e) { Plugin.Log.LogWarning("[siege] " + e.Message); }
-            SiegeSounds.Play("breach");
-            Plugin.Instance.StartCoroutine(SiegeLights.Flash(at));
+            DropCharge(door);
+            Bang(at, full: true);
             // Dust, debris and smoke, thrown the way the blast goes: through what the charge is on.
             bool wall = SiegeEntries.IsTunnelCharge(at);
             Vector3 toward = wall ? -SiegeEntries.TunnelOut : door != null ? Centre(door) - at : defence != null ? defence.position - at : Vector3.zero;
@@ -443,7 +446,8 @@ namespace HideoutSiege
             Wound(at);
             SiegeEntries.Blasted(at);
             SiegeCctv.Blasted(at);
-            if (defence != null)
+            // A shutter takes more than one charge: until the last, it's left standing, bent (SiegeShutters.Holds).
+            if (defence != null && !SiegeShutters.Holds(defence))
             {
                 SiegeDecor.Blow(defence);
                 SiegePush.NotShutOut();
@@ -458,6 +462,21 @@ namespace HideoutSiege
                 TakeDown(door);
             }
             Stun(at);
+        }
+
+        /// <summary>Shot through (they'd no charges left): the door here goes, with no blast. In every game.</summary>
+        internal static void GiveWay(Vector3 centre)
+        {
+            var door = DoorAt(centre);
+            if (door == null || !blown.Add(door)) return;
+            DropCharge(door);
+            if (blocks.TryGetValue(door, out var block))
+            {
+                if (block != null) Object.Destroy(block.gameObject);
+                blocks.Remove(door);
+            }
+            TakeDown(door);
+            Physics.SyncTransforms();
         }
 
         private static void TakeDown(Door door)
@@ -510,7 +529,7 @@ namespace HideoutSiege
                 var shield = Shielded(at + way * .25f, chest, mask);
                 if (shield != null)
                 {
-                    Plugin.Log.LogInfo($"[siege] {(player.IsYourPlayer ? "You were" : "A " + player.Profile.Info.Settings.Role + " was")} {distance:F1} m from the blast, shielded by {shield.name}.");
+                    Plugin.Log.LogInfo($"[siege] You were {distance:F1} m from the blast, shielded by {shield.name}.");
                     continue;
                 }
                 // Close behind a blast shield, most of it misses you.
@@ -521,7 +540,7 @@ namespace HideoutSiege
                         health.ApplyDamage(part, damage * share, new EFT.Ballistics.DamageInfo { DamageType = EDamageType.Explosion, Damage = damage * share, Direction = way });
                 }
                 catch (Exception e) { Plugin.Log.LogWarning("[siege] The blast couldn't hurt someone: " + e.Message); }
-                Plugin.Log.LogInfo($"[siege] {(player.IsYourPlayer ? "You were" : "A " + player.Profile.Info.Settings.Role + " was")} caught by the blast, {distance:F1} m away ({share:P0}).");
+                Plugin.Log.LogInfo($"[siege] You were caught by the blast, {distance:F1} m away ({share:P0}).");
             }
         }
 
@@ -541,13 +560,7 @@ namespace HideoutSiege
         /// </summary>
         internal static void Flashbang(Vector3 at)
         {
-            try
-            {
-                if (Singleton<Systems.Effects.Effects>.Instantiated) Singleton<Systems.Effects.Effects>.Instance.EmitGrenade("Grenade_flash", at, Vector3.up);
-            }
-            catch (Exception) { }
-            SiegeSounds.Play("breach");
-            Plugin.Instance.StartCoroutine(SiegeLights.Flash(at));
+            Bang(at, "Grenade_flash");
             var me = Singleton<GameWorld>.Instance?.MainPlayer;
             var health = me?.ActiveHealthController;
             if (health == null || !health.IsAlive) return;
@@ -671,6 +684,7 @@ namespace HideoutSiege
             front = null;
             sealedUp = false;
             nextDrawCheck = 0f;
+            WaitingBotsPatch.Forget();
         }
     }
 
@@ -678,14 +692,33 @@ namespace HideoutSiege
     [HarmonyPatch(typeof(AICoreAgent<BotLogicDecision>), nameof(AICoreAgent<BotLogicDecision>.Update))]
     internal static class WaitingBrainsPatch
     {
+        // The brains of everyone waiting or on a scripted walk, gathered once a frame: every bot's brain asks, and each went
+        // through both lists.
+        private static readonly HashSet<AICoreAgent<BotLogicDecision>> held = new HashSet<AICoreAgent<BotLogicDecision>>();
+        private static int heldFrame = -1, heldFrom = -1;
+
         [HarmonyPrefix]
         private static bool Prefix(AICoreAgent<BotLogicDecision> __instance)
         {
             // Every bot's thinking in every raid comes through here: nothing to look through outside a siege, or once they're all in.
-            if (SiegeDirector.Waiting.Count == 0 && SiegeDirector.Breachers.Count == 0) return true;
-            foreach (var bot in SiegeDirector.Waiting) if (bot != null && bot.Brain?.Agent == __instance) return false;
-            foreach (var bot in SiegeDirector.Breachers) if (bot != null && bot.Brain?.Agent == __instance) return false;
-            return true;
+            int count = SiegeDirector.Waiting.Count + SiegeDirector.Breachers.Count;
+            if (count == 0) return true;
+            // Again if someone's been sent on a walk or let go since, this same frame.
+            if (heldFrame != Time.frameCount || heldFrom != count)
+            {
+                heldFrame = Time.frameCount;
+                heldFrom = count;
+                held.Clear();
+                foreach (var bot in SiegeDirector.Waiting) Hold(bot);
+                foreach (var bot in SiegeDirector.Breachers) Hold(bot);
+            }
+            return !held.Contains(__instance);
+        }
+
+        private static void Hold(BotOwner bot)
+        {
+            var agent = bot != null ? bot.Brain?.Agent : null;
+            if (agent != null) held.Add(agent);
         }
     }
 
@@ -693,10 +726,83 @@ namespace HideoutSiege
     [HarmonyPatch(typeof(BotOwner), nameof(BotOwner.UpdateManual))]
     internal static class WaitingBotsPatch
     {
+        // A bot waiting to start does so once it's on the floor the siege's bots walk; one that isn't is moved to one of its
+        // zone's spawn points, and the siege's zone has none. PIT Fireteams' teammates come in by you, just off that floor,
+        // and never started: one that isn't on it is put on the nearest bit of it.
+        private static readonly System.Collections.Generic.Dictionary<BotOwner, float> nudged = new System.Collections.Generic.Dictionary<BotOwner, float>();
+
+        private static void OntoTheFloor(BotOwner bot)
+        {
+            if (nudged.TryGetValue(bot, out float at) && Time.time - at < 1f) return;
+            nudged[bot] = Time.time;
+            Vector3 here = bot.GetPlayer.Position;
+            if (UnityEngine.AI.NavMesh.SamplePosition(here, out _, .6f, UnityEngine.AI.NavMesh.AllAreas)) return;
+            if (!UnityEngine.AI.NavMesh.SamplePosition(here, out var floor, 6f, UnityEngine.AI.NavMesh.AllAreas)) return;
+            bot.GetPlayer.Teleport(floor.position + Vector3.up * .05f);
+            Plugin.Log.LogInfo($"[siege] A {bot.Profile?.Info?.Settings?.Role} waiting to start was off the floor at {here:F1}: put on it at {floor.position:F1}.");
+        }
+
+        // A bot only starts once it's got a gun in its hands, and that wants its gear loaded. The siege loads its attackers'
+        // gear ahead; PIT Fireteams' teammates' wasn't, so they never started. One that's waited a few seconds with nothing
+        // in its hands gets its gear loaded and takes up its gun.
+        private static readonly System.Collections.Generic.Dictionary<BotOwner, float> waitingSince = new System.Collections.Generic.Dictionary<BotOwner, float>();
+        private static readonly System.Collections.Generic.HashSet<BotOwner> arming = new System.Collections.Generic.HashSet<BotOwner>();
+
+        private static void ArmIfStuck(BotOwner bot)
+        {
+            if (bot.WeaponManager == null || bot.WeaponManager.IsReady || arming.Contains(bot)) return;
+            if (!waitingSince.TryGetValue(bot, out float since)) { waitingSince[bot] = Time.time; return; }
+            // A PIT Fireteams teammate soon (PIT gives up on one that hasn't started within 8 seconds of the raid starting);
+            // anyone else only once the game's had a fair go at it, or this races the game's own taking up of the gun.
+            if (Time.time - since < (SiegeCompat.PitFollower(bot.GetPlayer) ? .5f : 3f)) return;
+            arming.Add(bot);
+            Arm(bot);
+        }
+
+        /// <summary>As a siege ends: none of this one's bots kept hold of.</summary>
+        internal static void Forget()
+        {
+            nudged.Clear();
+            waitingSince.Clear();
+            arming.Clear();
+        }
+
+        private static async void Arm(BotOwner bot)
+        {
+            string who = bot.Profile?.Info?.Settings?.Role.ToString();
+            try
+            {
+                // A PIT Fireteams teammate with no gun, made some way the spare shotgun isn't given on: it now, before his gear's
+                // loaded (with only a knife he'd never start, and PIT takes him away after 8 seconds).
+                if (SiegeCompat.PitFollower(bot.GetPlayer)) SiegeBarracks.GiveSpare(bot.Profile);
+                var gear = bot.Profile.GetAllPrefabPaths(false).ToArray();
+                await Comfort.Common.Singleton<ObjectsFactory>.Instance.LoadBundlesAndCreatePools(ObjectsFactory.PoolsCategory.Raid, ObjectsFactory.AssemblyType.Local, gear, Diz.Jobs.JobYieldPriority.General, null, ObjectsFactory.DefaultCancellationToken);
+                if (bot == null || bot.GetPlayer == null || bot.WeaponManager.IsReady) return;
+                // A gun, not just the first thing to hand: with only a knife a bot never counts as ready, and never starts.
+                EFT.InventoryLogic.Weapon gun = null;
+                foreach (var slot in new[] { EFT.InventoryLogic.EquipmentSlot.FirstPrimaryWeapon, EFT.InventoryLogic.EquipmentSlot.SecondPrimaryWeapon, EFT.InventoryLogic.EquipmentSlot.Holster })
+                    if ((gun = bot.GetPlayer.Equipment?.GetSlot(slot)?.ContainedItem as EFT.InventoryLogic.Weapon) != null) break;
+                if (gun != null)
+                    bot.GetPlayer.SetInHands(gun, result => Plugin.Log.LogInfo($"[siege] A {who} that couldn't start had its gear loaded ({gear.Length} pieces) and took up {(result.Succeed ? gun.ShortName.Localized() : "nothing: " + result.Error)}."));
+                else
+                    bot.GetPlayer.SetFirstAvailableItem(result => Plugin.Log.LogInfo($"[siege] A {who} that couldn't start (and has no gun) had its gear loaded ({gear.Length} pieces) and took up {(result.Succeed ? result.Value?.Item?.ShortName.Localized() : "nothing: " + result.Error)}."));
+            }
+            catch (System.Exception e) { Plugin.Log.LogWarning($"[siege] Couldn't arm a {who} that couldn't start: {e.Message}"); }
+        }
+
         [HarmonyPrefix]
         private static bool Prefix(BotOwner __instance)
         {
+            if (__instance.BotState == EBotState.PreActive && SiegeLauncher.InSiege)
+            {
+                try { OntoTheFloor(__instance); ArmIfStuck(__instance); }
+                catch (System.Exception e) { Plugin.Log.LogWarning("[siege] " + e.Message); }
+                return true;
+            }
             if (__instance.BotState != EBotState.Active) return true;
+            if (SiegeLauncher.InSiege)
+                try { SiegeGuard.Doors(__instance); }
+                catch (System.Exception e) { Plugin.Log.LogWarning("[siege] A teammate's doors: " + e.Message); }
             if (!SiegeDirector.Breachers.Contains(__instance)) return !SiegeDirector.Waiting.Contains(__instance);
             // Someone on a scripted walk just walks: legs only, until they're there.
             __instance.Mover.ManualUpdate();
@@ -717,6 +823,24 @@ namespace HideoutSiege
         private static bool Prefix(BotOwner __instance) => !SiegeDirector.Waiting.Contains(__instance) || SiegeDirector.Breachers.Contains(__instance);
     }
 
+    // A door with its shutter down, after every other answer (Hideout Extensions answers for its own doors): it says the
+    // shutter's down and offers to raise it, not to open the door into it. In the hideout and a siege alike.
+    [HarmonyPatch(typeof(InteractionContextHelper), nameof(InteractionContextHelper.GetAvailableActions), new[] { typeof(GamePlayerOwner), typeof(IInteractive) })]
+    internal static class ShutterDoorPatch
+    {
+        [HarmonyPostfix]
+        [HarmonyPriority(Priority.Last)]
+        private static void Postfix(GamePlayerOwner owner, IInteractive interactive, ref EFT.UI.AvailableInteractionState __result)
+        {
+            try
+            {
+                var shut = SiegeShutters.DoorActions(interactive, owner);
+                if (shut != null) __result = shut;
+            }
+            catch (Exception e) { Plugin.Log.LogWarning("[siege] A shutter's door prompt: " + e.Message); }
+        }
+    }
+
     // A station counts as its own wrapper, so looking at one makes the game's interaction code call itself until it crashes.
     // The same goes for a lamp or radio (an Appliance), whose real handler only exists for the hideout, and a shooting range
     // control has no handler at all and throws. The real hideout never gets here, but a siege does.
@@ -727,9 +851,27 @@ namespace HideoutSiege
         [HarmonyPrefix]
         private static bool Prefix(GamePlayerOwner owner, IInteractive interactive, ref EFT.UI.AvailableInteractionState __result)
         {
+            // A shutter's switch in the hideout: it rolls up and down there to show.
+            if (!SiegeLauncher.InSiege && interactive is SiegeShutterSwitch shown && SiegeShutters.InHideout)
+            {
+                __result = SiegeShutters.HideoutActions(shown, owner);
+                return false;
+            }
+            // A monitor in the hideout (Surveillance's or one you've placed): the cameras to look round with, and which this one shows.
+            if (!SiegeLauncher.InSiege && interactive is SiegeRoomDesk monitorAt)
+            {
+                __result = SiegeMonitors.ActionsFor(monitorAt, owner);
+                return false;
+            }
             if (!SiegeLauncher.InSiege) return true;
             __result = null;
             if (interactive is Appliance || interactive is EFT.Hideout.ShootingRange.InteractiveShootingRange) return false;
+            // The Surveillance room's desk, or a monitor: the console, as at the Security station (and a monitor's which camera it shows).
+            if (interactive is SiegeRoomDesk roomDesk)
+            {
+                __result = roomDesk.Screen != null ? SiegeMonitors.ActionsFor(roomDesk, owner) : SiegeConsole.ActionsFor(owner);
+                return false;
+            }
             if (interactive is SiegeShutterSwitch shutter)
             {
                 __result = SiegeConsole.ShutterActions(shutter, owner);
@@ -758,7 +900,7 @@ namespace HideoutSiege
                 {
                     Actions = new List<EFT.UI.InteractionAction>
                     {
-                        new EFT.UI.InteractionAction { Name = "Restore the ventilation", Action = () => { Net.Act("vents"); owner.Player.UpdateInteractionCast(); } },
+                        new EFT.UI.InteractionAction { Name = Loc.T("prompt.restoreVents"), Action = () => { Net.Act("vents"); owner.Player.UpdateInteractionCast(); } },
                     },
                 };
                 return false;
@@ -772,7 +914,7 @@ namespace HideoutSiege
             {
                 if (SiegeGenerator.Cut)
                 {
-                    __result = new EFT.UI.AvailableInteractionState { Error = "They've cut the power" };
+                    __result = new EFT.UI.AvailableInteractionState { Error = Loc.T("prompt.powerCut") };
                     return false;
                 }
                 __result = new EFT.UI.AvailableInteractionState

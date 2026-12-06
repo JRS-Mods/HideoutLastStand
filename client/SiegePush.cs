@@ -69,46 +69,124 @@ namespace HideoutSiege
             catch (Exception e) { Plugin.Log.LogError("The siege's AI layer couldn't be added: " + e); }
         }
 
-        // Suppressing: held where he is, aimed at where you are, firing bursts, until then.
-        private static readonly Dictionary<BotOwner, (Vector3 Aim, float Until, float NextBurst)> holds = new Dictionary<BotOwner, (Vector3, float, float)>();
-
-        internal static void Suppress(BotOwner bot, Vector3 aim, float seconds)
+        // Suppressing: held where he is, aimed at where you are (or at what's in the way), firing bursts, until then.
+        private sealed class Hold
         {
-            if (bot != null) holds[bot] = (aim, Time.time + seconds, Time.time + .6f);
+            public Vector3 Aim;
+            public float Until, NextBurst, LetGo;
+            // At a shutter, a defence or a door (shooting it down): what the game's own eyes say it sees through it doesn't
+            // count, only a clear line to one of you.
+            public bool Wall;
+        }
+
+        private static readonly Dictionary<BotOwner, Hold> holds = new Dictionary<BotOwner, Hold>();
+        // When each bot last had a round go off at what he's held on (a burst under way counts).
+        private static readonly Dictionary<BotOwner, float> fired = new Dictionary<BotOwner, float>();
+
+        internal static void Suppress(BotOwner bot, Vector3 aim, float seconds, bool wall = false)
+        {
+            if (bot == null) return;
+            if (seconds <= 0f) { Stop(bot); return; }
+            if (holds.TryGetValue(bot, out var hold)) { hold.Aim = aim; hold.Until = Time.time + seconds; hold.Wall = wall; return; }
+            holds[bot] = new Hold { Aim = aim, Until = Time.time + seconds, NextBurst = Time.time + .6f, Wall = wall };
+        }
+
+        /// <summary>Whether this bot has fired at what he's held on in the last <paramref name="seconds"/>.</summary>
+        internal static bool FiredLately(BotOwner bot, float seconds) =>
+            bot != null && fired.TryGetValue(bot, out float at) && Time.time - at <= seconds;
+
+        // Off the hold: the trigger let go of (the game's own AI does that itself, and a hold never handed it back pressed).
+        private static void Stop(BotOwner bot)
+        {
+            holds.Remove(bot);
+            try { if (bot != null && bot.ShootData != null && bot.ShootData.Shooting) bot.ShootData.EndShoot(); }
+            catch (Exception) { }
         }
 
         /// <summary>For the layer: whether this bot is pinning you down.</summary>
         public static bool Suppressing(BotOwner bot)
         {
+            // Throwing gas is held the same way: still, his own AI kept from taking his gun back up mid-throw.
+            if (SiegeGas.Throwing(bot)) return true;
             if (bot == null || !holds.TryGetValue(bot, out var hold)) return false;
             if (Time.time < hold.Until && !bot.IsDead) return true;
-            holds.Remove(bot);
+            Stop(bot);
             return false;
         }
 
         /// <summary>For the layer, each frame while suppressing: stand, aim, and a burst now and then.</summary>
         public static void SuppressTick(BotOwner bot)
         {
+            if (SiegeGas.Throwing(bot)) { SiegeGas.Tick(bot); return; }
             if (!holds.TryGetValue(bot, out var hold)) return;
+            // One of you in sight, or shooting at him: he stops firing at a wall or a door and fights you.
+            if (Distracted(bot, !hold.Wall)) { Stop(bot); return; }
             try
             {
                 bot.Mover?.Stop();
                 bot.Steering.LookToPoint(hold.Aim, 360f);
-                if (Time.time >= hold.NextBurst && bot.ShootData != null)
+                var shoot = bot.ShootData;
+                if (shoot == null) return;
+                // The game's Shoot() only presses the trigger: it stays pressed (one round from a semi-auto, the whole magazine
+                // from an automatic, and no more from either after) until it's let go. So: pressed for a short burst, let go,
+                // a pause, again.
+                if (shoot.Shooting)
                 {
-                    bot.ShootData.Shoot();
-                    holds[bot] = (hold.Aim + UnityEngine.Random.insideUnitSphere * .6f, hold.Until, Time.time + UnityEngine.Random.Range(.5f, 1.1f));
+                    if (Time.time < hold.LetGo) { fired[bot] = Time.time; return; }
+                    shoot.EndShoot();
+                    hold.NextBurst = Time.time + UnityEngine.Random.Range(.35f, .8f);
+                    hold.Aim += UnityEngine.Random.insideUnitSphere * (hold.Wall ? .15f : .6f);
+                }
+                else if (Time.time >= hold.NextBurst)
+                {
+                    // Not ready (changing magazines, the gun still coming up): tried again in a moment. Out of rounds, Shoot()
+                    // starts the reload itself.
+                    if (shoot.Shoot())
+                    {
+                        fired[bot] = Time.time;
+                        hold.LetGo = Time.time + UnityEngine.Random.Range(.12f, .35f);
+                    }
+                    else hold.NextBurst = Time.time + .25f;
                 }
             }
-            catch (Exception e) { Plugin.Log.LogWarning("[siege] Suppressing: " + e.Message); holds.Remove(bot); }
+            catch (Exception e) { Plugin.Log.LogWarning("[siege] Suppressing: " + e.Message); Stop(bot); }
+        }
+
+        /// <summary>
+        /// Whether he's got better to do than fire at where you might be (or at a door): one of you is in sight, or he's
+        /// under fire or was hit in the last few seconds.
+        /// </summary>
+        internal static bool Distracted(BotOwner bot, bool gameEyes = true)
+        {
+            if (bot == null || bot.IsDead) return true;
+            try
+            {
+                var memory = bot.Memory;
+                if (memory != null && (memory.IsUnderFire || Time.time - memory.LastTimeHit < 3f)) return true;
+            }
+            catch (Exception) { }
+            return Sees(bot, gameEyes);
+        }
+
+        // Just after a flashbang: those near it rush in while you're blind.
+        private static Vector3 pushAt;
+        private static float pushUntil;
+
+        internal static void PushIn(Vector3 at, float seconds)
+        {
+            pushAt = at;
+            pushUntil = Time.time + seconds;
         }
 
         internal static void Reset()
         {
+            pushUntil = 0f;
             tracks.Clear();
             holds.Clear();
+            fired.Clear();
             orders.Clear();
             routed.Clear();
+            LegsRanPatch.Last.Clear();
             Rally = null;
             shutOutAt = null;
         }
@@ -129,10 +207,23 @@ namespace HideoutSiege
         {
             target = default;
             sprint = false;
-            if (bot == null || bot.IsDead || bot.GetPlayer == null || Net.IsClient || SiegeState.Phase != SiegePhase.Fighting || SiegeCinematic.Active) return false;
+            // Asked for every bot's brain every frame, in every raid with BigBrain: the cheapest "no" first (outside a siege's
+            // fighting that's all it takes), the bot's own checks after.
+            if (SiegeState.Phase != SiegePhase.Fighting || SiegeCinematic.Active || Net.IsClient) return false;
+            if (bot == null || bot.IsDead || bot.GetPlayer == null) return false;
             var director = SiegeDirector.Instance;
             if (director == null || !director.IsAttacker(bot) || SiegeDirector.Waiting.Contains(bot)) return false;
             if (Suppressing(bot)) { target = bot.Position; return true; }
+            // Gas: without a mask, out of it before anything else (a job too: he can't do it coughing in the gas).
+            bool gas = SiegeGas.Any, masked = gas && SiegeGas.Masked(bot.GetPlayer);
+            if (gas && !masked && !SiegeDirector.Breachers.Contains(bot) && (SiegeGas.In(bot) || SiegeGas.StillFleeing(bot)))
+            {
+                if (SiegeGas.In(bot)) SiegeGas.Fled(bot);
+                target = SiegeGas.Away(bot.Position);
+                sprint = true;
+                SiegeGas.Note(bot, $"has no mask and is getting out of the gas, to {target:F1}");
+                return true;
+            }
             if (orders.TryGetValue(bot, out target)) return true;
             // Other jobs the director steers itself.
             if (SiegeDirector.Breachers.Contains(bot)) return false;
@@ -150,10 +241,12 @@ namespace HideoutSiege
             if (track.Seeing || Time.time - track.LastSeen < PushAfter) return false;
             Player nearest = null;
             float best = float.MaxValue;
-            foreach (var defender in SiegeDirector.Defenders())
+            Vector3 at = bot.Position;
+            var defenders = SiegeDirector.Defenders();
+            for (int i = 0; i < defenders.Count; i++)
             {
-                float d = (defender.Position - bot.Position).sqrMagnitude;
-                if (d < best) { best = d; nearest = defender; }
+                float d = (defenders[i].Position - at).sqrMagnitude;
+                if (d < best) { best = d; nearest = defenders[i]; }
             }
             if (nearest == null || best < Near * Near) return false;
             track.ToYou = false;
@@ -166,6 +259,7 @@ namespace HideoutSiege
                 {
                     target = Rally.Value;
                     sprint = toRally > SprintFrom * SprintFrom;
+                    if (gas) Gassed(bot, masked, ref target, ref sprint);
                     return true;
                 }
             }
@@ -177,12 +271,41 @@ namespace HideoutSiege
                 if (toWall < Stacked * Stacked) return false;
                 target = shutOutAt.Value;
                 sprint = toWall > SprintFrom * SprintFrom;
+                if (gas) Gassed(bot, masked, ref target, ref sprint);
                 return true;
             }
             target = nearest.Position;
-            sprint = best > SprintFrom * SprintFrom;
+            sprint = best > SprintFrom * SprintFrom || Time.time < pushUntil && (pushAt - at).sqrMagnitude < 15f * 15f;
             track.ToYou = true;
+            if (gas) Gassed(bot, masked, ref target, ref sprint);
             return true;
+        }
+
+        // Where the siege sends him is in gas: without a mask he waits at its edge for it to clear; with one, just after
+        // it was thrown, he comes on through it at a run while you're blind.
+        private static void Gassed(BotOwner bot, bool masked, ref Vector3 target, ref bool sprint)
+        {
+            if (masked)
+            {
+                if (Time.time < gasRushUntil && (gasRushAt - target).sqrMagnitude < 12f * 12f) { sprint = true; SiegeGas.Note(bot, "has a mask on and is rushing through the gas"); }
+                return;
+            }
+            if (SiegeGas.Near(target, 0f) && SiegeGas.Near(bot.Position, 2.5f))
+            {
+                target = bot.Position;
+                sprint = false;
+                SiegeGas.Note(bot, "has no mask and is waiting at the edge of the gas");
+            }
+        }
+
+        private static Vector3 gasRushAt;
+        private static float gasRushUntil;
+
+        /// <summary>Gas just went in there: those in masks rush it for a while.</summary>
+        internal static void GasRush(Vector3 at, float seconds)
+        {
+            gasRushAt = at;
+            gasRushUntil = Time.time + seconds;
         }
 
         private static bool Noticed(BotOwner bot)
@@ -192,18 +315,27 @@ namespace HideoutSiege
         }
 
         // In sight of any of you: what its own AI says, or a clear line from its eyes to one of you.
-        internal static bool Sees(BotOwner bot)
+        internal static bool Sees(BotOwner bot, bool gameEyes = true)
         {
-            try { if (bot.Memory?.GoalEnemy != null && bot.Memory.GoalEnemy.IsVisible) return true; }
-            catch (Exception) { }
-            var head = bot.GetPlayer.PlayerBones?.Head;
+            // The game's own sight goes through what it doesn't know is solid (a shutter, our defences): with one of those in
+            // between, only the clear line below counts.
+            if (gameEyes)
+            {
+                try { if (bot.Memory?.GoalEnemy != null && bot.Memory.GoalEnemy.IsVisible) return true; }
+                catch (Exception) { }
+            }
+            var head = bot.GetPlayer?.PlayerBones?.Head;
             Vector3 eye = head != null ? head.position : bot.Position + Vector3.up * 1.6f;
             int mask = LayersMaskController.HighPolyWithTerrainMask;
-            foreach (var defender in SiegeDirector.Defenders())
+            var defenders = SiegeDirector.Defenders();
+            for (int i = 0; i < defenders.Count; i++)
             {
-                Vector3 chest = defender.Position + Vector3.up * 1.3f;
+                Vector3 chest = defenders[i].Position + Vector3.up * 1.3f;
                 if ((chest - eye).sqrMagnitude > Sight * Sight) continue;
                 if (!Physics.Linecast(eye, chest, mask, QueryTriggerInteraction.Ignore)) return true;
+                // Your head over cover, or round a corner, counts as well.
+                var theirHead = defenders[i].PlayerBones?.Head;
+                if (theirHead != null && !Physics.Linecast(eye, theirHead.position, mask, QueryTriggerInteraction.Ignore)) return true;
             }
             return false;
         }
@@ -362,6 +494,10 @@ namespace HideoutSiege
             if (end.HasValue && SiegeBreach.InnerDoors().Any(d => SiegeBreach.IsShut(d.Door) && (d.Centre - end.Value).sqrMagnitude < 3f * 3f)) return false;
             // Nor past your sandbags or steel: those get blown, not walked through.
             if (end.HasValue && SiegeDecor.Stopping(end.Value) != null) return false;
+            // Nor when anything of yours shuts it out from where it stands, wherever its route stops: a shutter that's down
+            // a room away still does, and moving it to floor that joins up with the target put it past the shutter.
+            string shutOut = onFloor ? SiegeDirector.Instance?.ShutOutBy(on.position, route) : null;
+            if (shutOut != null) return false;
             string reached = end.HasValue ? $"{end.Value:F2}" : "nowhere";
             int sight = LayersMaskController.HighPolyWithTerrainMask | EFTHardSettings.Instance.MOVEMENT_MASK;
             var defenders = SiegeDirector.Defenders().ToList();
@@ -370,7 +506,9 @@ namespace HideoutSiege
                          .Where(c => (c - from).sqrMagnitude > 1.2f * 1.2f && (c - from).sqrMagnitude < RescueReach * RescueReach && Mathf.Abs(c.y - from.y) < 2f)
                          .OrderBy(c => (c - from).sqrMagnitude))
             {
-                if (++tried > 40) break;
+                if (++tried > 80) break;
+                // Never the far side of a wall from it.
+                if (!SiegeMoves.Clear(from, cell)) continue;
                 if (defenders.Any(d => !Physics.Linecast(cell + Vector3.up * 1.4f, d.Position + Vector3.up * 1.4f, sight, QueryTriggerInteraction.Ignore))) continue;
                 if (!UnityEngine.AI.NavMesh.SamplePosition(cell, out var spot, .5f, all)) continue;
                 if (!UnityEngine.AI.NavMesh.CalculatePath(spot.position, there.position, all, route) || route.status != UnityEngine.AI.NavMeshPathStatus.PathComplete) continue;

@@ -40,6 +40,17 @@ namespace HideoutSiege
         internal static List<Item> LeftLying(Player me) =>
             LaidOut.Where(item => item?.Owner != null && ReferenceEquals(item.Owner.RootItem, item) && !ReferenceEquals(item.Owner, me?.InventoryController)).ToList();
 
+        /// <summary>
+        /// As getting ready starts: where your things are, if they were put on the racks (you wake up without them, and it
+        /// looked as if they'd gone), and that leaving before they break in costs nothing. With whatever else there is to say.
+        /// </summary>
+        internal static string WhereItIs(string also)
+        {
+            if (placed == 0) return also;
+            string where = Loc.T("gear.onRacks");
+            return also == null ? where : where + "  ·  " + also;
+        }
+
         internal static IEnumerator LayOut()
         {
             if (laidOut) yield break;
@@ -114,6 +125,7 @@ namespace HideoutSiege
             // In co-op it's still this player's: anyone else asks before taking it.
             SiegeAsk.Announce(me.ProfileId, LaidOut.Select(item => item.Id).ToArray());
             PutUpRackGear(world, controller, racks);
+            SiegeWarmup.Rehearse(me, world);
             me.Rotation = facing;
             putAway = true;
             Plugin.Log.LogInfo($"[siege] Put {placed} things on racks and {thrown - placed} on the floor. {binds.Count} quick slots.");
@@ -139,8 +151,9 @@ namespace HideoutSiege
             }
             if (count > 0) Plugin.Log.LogInfo($"[siege] Brought in {count} things from your racks and stash: {onRacks} put up, the rest by the beds.");
             SiegeStash.Tuck(world, controller);
-            // Only the player whose hideout it is has the items they're dressed from. On other games the gear stays at the foot of the stand.
-            if (SiegeOwner.IsMe && world.MainPlayer != null) Plugin.Instance.StartCoroutine(SiegeMannequins.Build(world.MainPlayer));
+            // Only the player whose hideout it is has the items they're dressed from, so on other games the gear stays at the foot of the
+            // stand. In a siege of the shared hideout everyone's had theirs shown there (SharedRacks), so every game dresses them.
+            if ((SiegeOwner.IsMe || SiegeLauncher.OthersKitIn) && world.MainPlayer != null) Plugin.Instance.StartCoroutine(SiegeMannequins.Build(world.MainPlayer));
             // What's still on the racks is told to the server the moment you die, while it's all still here to look at (the
             // raid's end can come after the world's gone). Not when hosting for friends: they can still take things after you go down.
             if (SiegeOwner.IsMe && world.MainPlayer != null)
@@ -164,7 +177,7 @@ namespace HideoutSiege
                 if (item.Owner == me.InventoryController) taken++;
             }
             me.UpdateInteractionCast();
-            SiegeState.Notify(taken == loadout.Count ? "Loadout taken" : $"Took {taken} of {loadout.Count}  ·  no room for the rest");
+            SiegeState.Notify(taken == loadout.Count ? Loc.T("gear.loadoutTaken") : Loc.T("gear.tookSome", taken, loadout.Count));
         }
 
         internal static IEnumerator TakeOne(Player me, LootItem loot, int mannequin)
@@ -172,7 +185,7 @@ namespace HideoutSiege
             var item = loot.Item;
             yield return Move(me, item, mannequin);
             me.UpdateInteractionCast();
-            if (item.Owner != me.InventoryController) SiegeState.Notify("No room");
+            if (item.Owner != me.InventoryController) SiegeState.Notify(Loc.T("gear.noRoom"));
         }
 
         private static IEnumerator Move(Player me, Item item, int mannequin)
@@ -197,7 +210,7 @@ namespace HideoutSiege
             while (!thrown && Time.time < giveUp) yield return null;
             yield return Move(me, item, 0);
             me.UpdateInteractionCast();
-            if (item.Owner != controller) SiegeState.Notify("No room");
+            if (item.Owner != controller) SiegeState.Notify(Loc.T("gear.noRoom"));
         }
 
         internal static bool IsRackGear(LootItem loot) => loot != null && loot.ItemId != null && loot.ItemId.StartsWith(SiegeIds.GearPrefix);
@@ -224,6 +237,36 @@ namespace HideoutSiege
                 if (item.Parent != null && !search.IsItemKnown(item)) search.SetItemAsKnown(item, false);
                 if (item is SearchableItem container && !search.IsSearched(container)) search.SetItemAsSearched(container);
             }
+        }
+
+        private static float nextWornLook;
+        private static readonly EquipmentSlot[] Worn = { EquipmentSlot.TacticalVest, EquipmentSlot.Backpack, EquipmentSlot.ArmorVest };
+
+        /// <summary>
+        /// In a siege, a rig or backpack you've put on (one off a body, say) needs no searching: whatever's in it is known
+        /// to you as soon as it's on you. Twice a second, for what you're wearing.
+        /// </summary>
+        internal static void SearchWorn()
+        {
+            if (!SiegeLauncher.InSiege || Time.unscaledTime < nextWornLook) return;
+            nextWornLook = Time.unscaledTime + .5f;
+            var me = Singleton<GameWorld>.Instance?.MainPlayer;
+            var controller = me?.InventoryController;
+            if (controller == null || me.HealthController == null || !me.HealthController.IsAlive) return;
+            try
+            {
+                var search = (IPlayerSearchController)controller.SearchController;
+                foreach (var slot in Worn)
+                {
+                    var worn = controller.Inventory.Equipment.GetSlot(slot).ContainedItem;
+                    if (worn == null) continue;
+                    bool unsearched = false;
+                    foreach (var item in worn.GetAllItems())
+                        if ((item is SearchableItem container && !search.IsSearched(container)) || (item != worn && !search.IsItemKnown(item))) { unsearched = true; break; }
+                    if (unsearched) MakeKnown(controller, worn);
+                }
+            }
+            catch (Exception e) { nextWornLook = Time.unscaledTime + 10f; Plugin.Log.LogWarning("[siege] Couldn't mark your rig as searched: " + e.Message); }
         }
 
         // You'd sleep with your meds on you. What doesn't fit stays in the rig or backpack, and its quick slot comes back with it.

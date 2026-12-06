@@ -25,9 +25,9 @@ namespace HideoutSiege.Timings
     [BepInDependency("com.fika.core", BepInDependency.DependencyFlags.SoftDependency)]
     public class TimingsPlugin : BaseUnityPlugin
     {
-        private const bool TimeMethods = false;
-        private const float SlowFrameMs = 120f;
-        private const double SlowCallMs = 10d;
+        private const bool TimeMethods = true;
+        private const float SlowFrameMs = 40f;
+        private const double SlowCallMs = 3d;
         private const int LeastCode = 24;
         private const int MostShown = 60;
 
@@ -81,6 +81,19 @@ namespace HideoutSiege.Timings
             // The hands controllers and the like, but not the compiler's closures: what those call is timed anyway.
             types.AddRange(typeof(Player).GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic).Where(t => !t.Name.StartsWith("CG_") && !t.Name.StartsWith("<")));
             types.AddRange(ByName.Select(AccessTools.TypeByName).Where(t => t != null));
+            // The parts of a pickup the first diagnostic run didn't time: the operations themselves, Fika's packets and
+            // sending, the game's binary serialiser, the item pool and the body's slot views.
+            var spaces = new HashSet<string> { "EFT.InventoryLogic.Operations", "EFT.BinarySerialization", "Fika.Core.Networking.Packets.Generic",
+                "Fika.Core.Networking.Packets.Generic.SubPackets", "Fika.Core.Networking", "Fika.Core.Networking.Packets" };
+            foreach (var a in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                string n = a.GetName().Name;
+                if (n != "Assembly-CSharp" && n != "Fika.Core") continue;
+                foreach (var t in AccessTools.GetTypesFromAssembly(a))
+                    if (t != null && (spaces.Contains(t.Namespace) || t.Name == "PoolManagerClass" || t.Name.Contains("ItemFactory") || t.Name.Contains("ItemView")))
+                        types.Add(t);
+            }
+            types.AddRange(typeof(PlayerBody).GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic).Where(t => !t.Name.StartsWith("<")));
             return types.Where(t => !t.ContainsGenericParameters && !t.IsInterface).Distinct();
         }
 

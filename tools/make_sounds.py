@@ -138,3 +138,30 @@ write("wave", wave_stinger())
 write("victory", victory())
 write("turret", heavy_shot())
 print("sounds written to", OUT)
+
+
+def shutter():
+    """A steel shutter rolling: a motor's low hum under the slats clattering through the rails, and a clunk at the end."""
+    n = int(RATE * 2.2)
+    out, phase, y = [], 0.0, 0.0
+    for i in range(n):
+        t = i / n
+        phase += 2 * math.pi * 95 / RATE
+        swell = min(1, i / 3000) * min(1, (n - i) / 4000)
+        out.append((saw(phase) * .5 + math.sin(phase * .5) * .3) * .35 * swell)
+    out = low_pass(out, .08)
+    # A slat knocking in its channel, about fourteen a second, none quite the same.
+    clatter = [0.0] * n
+    at = 0
+    while at < n - 2000:
+        loud = random.uniform(.4, 1)
+        for j in range(900):
+            y += .35 * (random.uniform(-1, 1) - y)
+            clatter[at + j] += y * loud * math.exp(-j / RATE * 180)
+        at += int(RATE / random.uniform(12, 16))
+    clunk = [math.sin(2 * math.pi * 60 * j / RATE) * math.exp(-j / RATE * 18) * 1.2 for j in range(int(RATE * .3))]
+    end = n - len(clunk)
+    return [a + b + (clunk[i - end] if i >= end else 0) for i, (a, b) in enumerate(zip(out, clatter))]
+
+
+write("shutter", shutter())

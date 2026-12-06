@@ -66,6 +66,25 @@ namespace HideoutSiege
 
         internal static AudioClip Clip(string name) => clips.TryGetValue(name, out AudioClip clip) ? clip : null;
 
+        /// <summary>One of the sounds, from a place in the world (loud nearby, fading with distance), cut off after a while.</summary>
+        internal static void PlayAt(string name, Vector3 at, float seconds)
+        {
+            var clip = Clip(name);
+            if (clip == null) return;
+            var go = new GameObject("Hideout Siege sound " + name);
+            go.transform.position = at;
+            var source = go.AddComponent<AudioSource>();
+            source.clip = clip;
+            source.spatialBlend = 1f;
+            source.rolloffMode = AudioRolloffMode.Logarithmic;
+            source.minDistance = 3f;
+            source.maxDistance = 60f;
+            source.volume = Plugin.Volume.Value;
+            if (Comfort.Common.Singleton<BetterAudio>.Instantiated) source.outputAudioMixerGroup = Comfort.Common.Singleton<BetterAudio>.Instance.VeryStandartMixerGroup;
+            source.Play();
+            Object.Destroy(go, Mathf.Min(seconds, clip.length));
+        }
+
         internal static void Play(string name)
         {
             if (!clips.TryGetValue(name, out AudioClip clip)) return;
@@ -205,13 +224,15 @@ namespace HideoutSiege
             flash.type = LightType.Point;
             flash.range = 18f;
             flash.shadows = LightShadows.None;
+            // It runs on the plugin, which outlives the raid: leaving the raid mid-blast destroys the light under it.
             for (float t = 0f; t < .5f; t += Time.deltaTime)
             {
+                if (flash == null) yield break;
                 flash.color = Color.Lerp(new Color(1f, .15f, .08f), new Color(1f, .85f, .65f), t / .12f);
                 flash.intensity = Mathf.Lerp(6f, 0f, t / .5f);
                 yield return null;
             }
-            Destroy(go);
+            if (go != null) Destroy(go);
         }
 
         private void KeepOff()
@@ -261,7 +282,7 @@ namespace HideoutSiege
 
         internal static bool Built => HideoutCopy.Levels().TryGetValue(EAreaType.Generator, out int level) && level > 0;
 
-        internal static string ActionName => Tripped ? "Reset the breaker" : Off ? "Turn on the generator" : "Turn off the generator";
+        internal static string ActionName => Tripped ? Loc.T("prompt.resetBreaker") : Off ? Loc.T("prompt.generatorOn") : Loc.T("prompt.generatorOff");
 
         /// <summary>A power surge tripped the breaker: it's off until someone resets it at the generator.</summary>
         internal static bool Tripped => SiegeState.Get("tripped") == "1";
@@ -273,8 +294,8 @@ namespace HideoutSiege
             SiegeState.Set("tripped", "1");
             Set(true);
             Net.SendGenerator(true, false);
-            SiegeState.Announce("POWER SURGE", 3f);
-            SiegeState.Notify("The breaker's tripped: reset it at the generator", 6f);
+            SiegeState.Announce(Loc.K("banner.powerSurge"), 3f);
+            SiegeState.Notify(Loc.K("notice.breakerTripped"), 6f);
             Net.Broadcast();
             Plugin.Log.LogInfo("[siege] A power surge: the breaker's tripped.");
         }
@@ -285,7 +306,7 @@ namespace HideoutSiege
             if (!Tripped) return;
             SiegeState.Set("tripped", "");
             if (!Cut) { Set(false); Net.SendGenerator(false, false); }
-            SiegeState.Announce("POWER RESTORED", 2.5f);
+            SiegeState.Announce(Loc.K("banner.powerRestored"), 2.5f);
             Net.Broadcast();
         }
 

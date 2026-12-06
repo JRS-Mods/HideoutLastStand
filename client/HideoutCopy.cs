@@ -37,7 +37,8 @@ namespace HideoutSiege
         internal static void Apply(bool hostKnown = true)
         {
             var levels = Levels();
-            var areas = Object.FindObjectsOfType<HideoutArea>(true);
+            // Not the siege's own areas (SiegeAreas): they show their level themselves, the Library's things they're made from hidden.
+            var areas = Object.FindObjectsOfType<HideoutArea>(true).Where(a => !a.name.StartsWith("Hideout Siege area")).ToArray();
             int shown = 0;
             foreach (var area in areas)
             {
@@ -140,7 +141,20 @@ namespace HideoutSiege
         // The siege's Security unlocks the hideout has, what earlier sieges broke and nobody's repaired, and its defence points.
         private const string UnlocksKey = "Hideout Siege unlocks", DamageKey = "Hideout Siege damage", PointsKey = "Hideout Siege points";
 
-        internal static bool Unlocked(string id) => Copies().TryGetValue(UnlocksKey, out string all) && all.Split(',').Contains(id);
+        internal static bool Unlocked(string id)
+        {
+            if (!Copies().TryGetValue(UnlocksKey, out string all)) return false;
+            // Asked several times a frame in a siege (the battery, the cameras' power): the list is split again only when it changes.
+            if (!ReferenceEquals(all, unlocksRead))
+            {
+                unlocksShown = new HashSet<string>(all.Split(','));
+                unlocksRead = all;
+            }
+            return unlocksShown.Contains(id);
+        }
+
+        private static string unlocksRead;
+        private static HashSet<string> unlocksShown = new HashSet<string>();
 
         internal static List<SiegeDamagePart> Damage()
         {
@@ -159,6 +173,11 @@ namespace HideoutSiege
         internal static int? NextRoll;
 
         internal static int? Seed => Copies().TryGetValue(SeedKey, out string seed) && int.TryParse(seed, out int n) ? n : (int?)null;
+
+        /// <summary>Whether Intelligence learned this siege's roll ahead: then you were told what it would bring.</summary>
+        internal static bool SeedKnown => Copies().TryGetValue(KnownKey, out string known) && known == "1";
+        private const string KnownKey = "Hideout Siege known";
+        private static bool serverKnown;
         private static bool copiesBuilt;
 
         /// <summary>A point by the beds, where it is now that other mods may have moved the Rest Space.</summary>
@@ -168,7 +187,8 @@ namespace HideoutSiege
         {
             try
             {
-                var status = Newtonsoft.Json.JsonConvert.DeserializeObject<SiegeStatus>(SPT.Common.Http.RequestHandler.PostJson(SiegeIds.RouteState, "{}"));
+                var status = Newtonsoft.Json.JsonConvert.DeserializeObject<SiegeStatus>(SPT.Common.Http.RequestHandler.PostJson(SiegeIds.RouteState, SiegeBackend.Hello));
+                serverKnown = status != null && status.Known;
                 return status != null && status.NextSeed > 0 ? status.NextSeed : (int?)null;
             }
             catch (Exception) { return null; }
@@ -195,7 +215,9 @@ namespace HideoutSiege
             copies[PointsKey] = built.Points.ToString();
             // The invasion's roll is the server's, made when it was scheduled, so it can be learned ahead. A siege of your own
             // rolls its own.
-            copies[SeedKey] = (NextRoll ?? (SiegeLauncher.Mode == "" ? ServerSeed() : null) ?? new System.Random().Next(1, int.MaxValue)).ToString();
+            copies[SeedKey] = (NextRoll ?? (SiegeLauncher.Mode == "" || SiegeLauncher.Mode == SiegeLauncher.Shared ? ServerSeed() : null) ?? new System.Random().Next(1, int.MaxValue)).ToString();
+            copies[KnownKey] = NextRoll == null && serverKnown ? "1" : "";
+            serverKnown = false;
             if (useRoll) NextRoll = null;
             foreach (var copier in Copiers)
                 try
@@ -227,7 +249,7 @@ namespace HideoutSiege
         // Found by name, so the siege works with or without each mod.
         private static System.Reflection.MethodInfo Api(string assembly, string type, string method)
         {
-            var found = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == assembly)?.GetType(type, false);
+            var found = ModTypes.Find(assembly, type);
             return found?.GetMethod(method, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
         }
 

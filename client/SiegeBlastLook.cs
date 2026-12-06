@@ -81,34 +81,6 @@ namespace HideoutSiege
             Burst(system, wall ? 24 : 14);
         }
 
-        /// <summary>A cloud of smoke that thickens over half a minute and hangs there until it's destroyed.</summary>
-        internal static GameObject Haze(Vector3 at, float radius)
-        {
-            var root = new GameObject("Hideout Siege smoke");
-            root.transform.position = at + Vector3.up * 1.2f;
-            var system = New(root, "haze", DustLook(), out _);
-            var main = system.main;
-            main.loop = true;
-            main.duration = 5f;
-            main.maxParticles = 400;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(10f, 16f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(.05f, .3f);
-            main.startSize = new ParticleSystem.MinMaxCurve(2.5f, 4.5f);
-            main.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
-            main.startColor = new ParticleSystem.MinMaxGradient(new Color(.5f, .5f, .48f), new Color(.62f, .6f, .57f));
-            main.gravityModifier = -.003f;
-            var shape = system.shape;
-            shape.shapeType = ParticleSystemShapeType.Sphere;
-            shape.radius = radius * .8f;
-            var emission = system.emission;
-            // Thin at first, thick after half a minute.
-            emission.rateOverTime = new ParticleSystem.MinMaxCurve(28f, new AnimationCurve(new Keyframe(0f, .15f), new Keyframe(6f, 1f)));
-            Fading(system, .85f, .15f);
-            Turning(system, .1f);
-            system.Play();
-            return root;
-        }
-
         private static void Sparks(GameObject root, bool wall)
         {
             var system = New(root, "sparks", SparkLook(), out var renderer);

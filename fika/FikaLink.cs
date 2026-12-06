@@ -66,10 +66,11 @@ namespace HideoutSiege.Fika
     public struct SiegeTurretPacket : INetSerializable
     {
         public Vector3 From, Aim;
-        public int Shots;
+        public int Shots, Index;
 
         public readonly void Serialize(NetDataWriter writer)
         {
+            writer.Put(Index);
             writer.Put(From.x); writer.Put(From.y); writer.Put(From.z);
             writer.Put(Aim.x); writer.Put(Aim.y); writer.Put(Aim.z);
             writer.Put(Shots);
@@ -77,6 +78,7 @@ namespace HideoutSiege.Fika
 
         public void Deserialize(NetDataReader reader)
         {
+            Index = reader.GetInt();
             From = new Vector3(reader.GetFloat(), reader.GetFloat(), reader.GetFloat());
             Aim = new Vector3(reader.GetFloat(), reader.GetFloat(), reader.GetFloat());
             Shots = reader.GetInt();
@@ -86,15 +88,18 @@ namespace HideoutSiege.Fika
     public struct SiegeGunPacket : INetSerializable
     {
         public Vector3 Where, AimAt;
+        public int Index;
 
         public readonly void Serialize(NetDataWriter writer)
         {
+            writer.Put(Index);
             writer.Put(Where.x); writer.Put(Where.y); writer.Put(Where.z);
             writer.Put(AimAt.x); writer.Put(AimAt.y); writer.Put(AimAt.z);
         }
 
         public void Deserialize(NetDataReader reader)
         {
+            Index = reader.GetInt();
             Where = new Vector3(reader.GetFloat(), reader.GetFloat(), reader.GetFloat());
             AimAt = new Vector3(reader.GetFloat(), reader.GetFloat(), reader.GetFloat());
         }
@@ -258,7 +263,7 @@ namespace HideoutSiege.Fika
                 if (!host) Net.ReceivedState(p.Phase, p.Wave, p.TotalWaves, p.Remaining, p.Tier, p.Kills, p.Banner, p.BannerSeconds, p.CountdownSeconds, p.Info);
             }));
             network.RegisterPacket<SiegeDoorPacket, NetPeer>((p, from) => Safely(() => { if (!host) Net.ReceivedDoor(p.Blast, new Vector3(p.X, p.Y, p.Z), p.Held); }));
-            network.RegisterPacket<SiegeGunPacket, NetPeer>((p, from) => Safely(() => { if (!host) SiegeGun.Set(p.Where, p.AimAt); }));
+            network.RegisterPacket<SiegeGunPacket, NetPeer>((p, from) => Safely(() => { if (!host) SiegeGun.Set(p.Index, p.Where, p.AimAt); }));
             network.RegisterPacket<SiegeCarryPacket, NetPeer>((p, from) => Safely(() => { if (!host) Net.ReceivedCarry(p.ProfileId); }));
             network.RegisterPacket<SiegeGeneratorPacket, NetPeer>((p, from) => Safely(() =>
             {
@@ -268,7 +273,7 @@ namespace HideoutSiege.Fika
             }));
             network.RegisterPacket<SiegeActionPacket, NetPeer>((p, from) => Safely(() => { if (host) Net.ReceivedAction(p.Action); }));
             network.RegisterPacket<SiegeSandbagPacket, NetPeer>((p, from) => Safely(() => Net.ReceivedSandbags(new Vector3(p.X, p.Y, p.Z), p.Yaw)));
-            network.RegisterPacket<SiegeTurretPacket, NetPeer>((p, from) => Safely(() => { if (!host) SiegeTurret.Heard(p.From, p.Aim, p.Shots); }));
+            network.RegisterPacket<SiegeTurretPacket, NetPeer>((p, from) => Safely(() => { if (!host) SiegeTurret.Heard(p.Index, p.From, p.Aim, p.Shots); }));
             network.RegisterPacket<SiegeAskPacket, NetPeer>((p, from) => Safely(() => Net.ReceivedAsk(p.Kind, p.Player, p.Other, p.Items)));
             network.RegisterPacket<SiegeLayoutPacket, NetPeer>((p, from) => Safely(() => { if (!host) Net.ReceivedLayout(p.Types, p.Levels, p.SurfaceTypes, p.SurfaceIds, p.CopyNames, p.CopySnapshots, p.OwnerId); }));
         }
@@ -410,9 +415,9 @@ namespace HideoutSiege.Fika
             foreach (NetPeer peer in peers) network.SendDataToPeer(ref packet, DeliveryMethod.ReliableOrdered, peer);
         }
 
-        public void SendTurret(Vector3 from, Vector3 aim, int shots)
+        public void SendTurret(int index, Vector3 from, Vector3 aim, int shots)
         {
-            var packet = new SiegeTurretPacket { From = from, Aim = aim, Shots = shots };
+            var packet = new SiegeTurretPacket { Index = index, From = from, Aim = aim, Shots = shots };
             foreach (NetPeer peer in peers) network.SendDataToPeer(ref packet, DeliveryMethod.ReliableOrdered, peer);
         }
 
@@ -422,9 +427,9 @@ namespace HideoutSiege.Fika
             foreach (NetPeer peer in peers) network.SendDataToPeer(ref packet, DeliveryMethod.ReliableOrdered, peer);
         }
 
-        public void SendGun(Vector3 where, Vector3 aimAt)
+        public void SendGun(int index, Vector3 where, Vector3 aimAt)
         {
-            var packet = new SiegeGunPacket { Where = where, AimAt = aimAt };
+            var packet = new SiegeGunPacket { Index = index, Where = where, AimAt = aimAt };
             foreach (NetPeer peer in peers) network.SendDataToPeer(ref packet, DeliveryMethod.ReliableOrdered, peer);
         }
 

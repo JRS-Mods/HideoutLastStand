@@ -69,7 +69,7 @@ namespace HideoutSiege
         }
 
         // The packed models the tools make: counts, a point of the model's own (the charge's lamp), then the vertices and triangles.
-        internal static Mesh ReadMesh(string path, out Vector3 point)
+        internal static Mesh ReadMesh(string path, out Vector3 point, bool keepReadable = false)
         {
             using (var file = new BinaryReader(File.OpenRead(path)))
             {
@@ -87,7 +87,9 @@ namespace HideoutSiege
                 for (int i = 0; i < indices; i++) triangles[i] = file.ReadInt32();
                 var result = new Mesh { name = "Hideout Siege charge", vertices = positions, normals = normals, tangents = tangents, uv = uvs, triangles = triangles };
                 result.RecalculateBounds();
-                result.UploadMeshData(true);
+                // Kept readable only where it's built into other meshes (the shutter's slats); otherwise only the copy for
+                // drawing is kept.
+                result.UploadMeshData(!keepReadable);
                 return result;
             }
         }

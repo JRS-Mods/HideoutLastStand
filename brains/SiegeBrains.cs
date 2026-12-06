@@ -35,11 +35,12 @@ namespace HideoutSiege.Brains
 
         public override string GetName() => "HideoutSiege";
 
-        public override bool IsActive() => SiegePush.Wants(BotOwner, out _, out _);
+        // An attacker the siege wants moving, or one of your PIT Fireteams teammates with nobody to fight (to his post).
+        public override bool IsActive() => SiegePush.Wants(BotOwner, out _, out _) || SiegeGuard.Wants(BotOwner, out _, out _);
 
-        public override Action GetNextAction() => new Action(typeof(SiegeMove), "siege");
+        public override Action GetNextAction() => SiegeGuard.Wants(BotOwner, out _, out _) ? new Action(typeof(SiegeHold), "post") : new Action(typeof(SiegeMove), "siege");
 
-        public override bool IsCurrentActionEnding() => !SiegePush.Wants(BotOwner, out _, out _);
+        public override bool IsCurrentActionEnding() => CurrentAction?.Type == typeof(SiegeHold) ? !SiegeGuard.Wants(BotOwner, out _, out _) : !SiegePush.Wants(BotOwner, out _, out _);
 
         public override void Start()
         {
@@ -52,7 +53,15 @@ namespace HideoutSiege.Brains
             BotOwner.PatrollingData?.Unpause();
         }
 
-        public override void BuildDebugText(StringBuilder stringBuilder) => stringBuilder.AppendLine("Hideout Siege: going for the defenders");
+        public override void BuildDebugText(StringBuilder stringBuilder) => stringBuilder.AppendLine(CurrentAction?.Type == typeof(SiegeHold) ? "Hideout Siege: holding a post" : "Hideout Siege: going for the defenders");
+    }
+
+    // A teammate to his post and holding it.
+    public sealed class SiegeHold : CustomLogic
+    {
+        public SiegeHold(BotOwner botOwner) : base(botOwner) { }
+
+        public override void Update(CustomLayer.ActionData data) => SiegeGuard.Hold(BotOwner);
     }
 
     public sealed class SiegeMove : CustomLogic

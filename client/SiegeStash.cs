@@ -114,13 +114,13 @@ namespace HideoutSiege
         internal static AvailableInteractionState ActionsFor(GamePlayerOwner owner)
         {
             if (boxes.Count == 0) return null;
-            if (box == null) return new AvailableInteractionState { Error = number == NoneLeft ? "No stash box left for you" : "Your stash box isn't ready yet" };
+            if (box == null) return new AvailableInteractionState { Error = number == NoneLeft ? Loc.T("stash.noneLeft") : Loc.T("stash.notReady") };
             if (!(box.Item is CompoundItem container)) return null;
             return new AvailableInteractionState
             {
                 Actions = new List<InteractionAction>
                 {
-                    new InteractionAction { Name = "Open stash", Action = () => Open(owner, container) },
+                    new InteractionAction { Name = Loc.T("stash.open"), Action = () => Open(owner, container) },
                 },
             };
         }
@@ -130,7 +130,7 @@ namespace HideoutSiege
         {
             if (box == null || !ReferenceEquals(box.Item.Owner, box.ItemOwner))
             {
-                SiegeState.Notify("Your stash box isn't here");
+                SiegeState.Notify(Loc.T("stash.notHere"));
                 return;
             }
             owner.Player.Interact(box.ItemOwner, result =>

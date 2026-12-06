@@ -39,21 +39,71 @@ namespace HideoutSiege
             }
         }
 
+        /// <summary>
+        /// Walking about the hideout in first person: the game's on its walking screen then, not the hideout's, so the menu isn't
+        /// "ready" and a launch from there wouldn't go. The alert says to go back to the overview (Esc), where it can be started.
+        /// </summary>
+        internal static bool HideoutWalking
+        {
+            get
+            {
+                var screens = EFT.UI.Screens.EftScreenManager.Instance;
+                return screens != null && Singleton<GameWorld>.Instance is HideoutGameWorld && screens.CheckCurrentScreen(EFT.UI.Screens.EEftScreenType.BattleUI);
+            }
+        }
+
+        /// <summary>From walking about the hideout back to its overview, as Esc does (twice if you're at the shooting range).</summary>
+        internal static void ToOverview()
+        {
+            try
+            {
+                var owner = UnityEngine.Object.FindObjectOfType<HideoutPlayerOwner>();
+                for (int i = 0; i < 2 && owner != null && HideoutWalking; i++) owner.TranslateExitScreenInput(EFT.InputSystem.ECommand.Escape);
+            }
+            catch (System.Exception e) { Plugin.Log.LogWarning("[siege] Couldn't go back to the hideout's overview: " + e.Message); }
+        }
+
         /// <summary>The siege being started: "" for the invasion, "practice" or "endless" for one of your own.</summary>
         internal static string Mode = "";
-        internal const string Practice = "practice", Endless = "endless";
+        internal const string Practice = "practice", Endless = "endless", Shared = "shared";
 
         /// <summary>The mode of the siege you're in: the host's, as it says, or your own.</summary>
         internal static string CurrentMode => Net.IsClient ? SiegeState.Get("mode") : Mode;
         internal static bool IsPractice => CurrentMode == Practice;
         internal static bool IsEndless => CurrentMode == Endless;
 
-        internal static bool Launch(string mode = "")
+        /// <summary>Which hideout a practice or endless is of: "shared" for the shared hideout, "" for your own.</summary>
+        internal static string Place = "";
+
+        /// <summary>The siege you're in is of the shared hideout: its invasion, or a practice or endless of it.</summary>
+        internal static bool InSharedHideout => CurrentMode == Shared || (Net.IsClient ? SiegeState.Get("place") : Place) == Shared;
+
+        /// <summary>
+        /// The other players' things on the shared hideout's racks and stands came into this siege: in its invasion, and a
+        /// practice of it (which puts everything back). Not an endless of it: what's lost there is the one playing's own.
+        /// </summary>
+        internal static bool OthersKitIn => CurrentMode == Shared || (InSharedHideout && IsPractice);
+
+        /// <param name="inShared">A practice or endless of the shared hideout rather than your own: gone into first if you're not in it.</param>
+        internal static bool Launch(string mode = "", bool inShared = false)
         {
+            inShared &= mode == Practice || mode == Endless;
+            // Your own siege, or the invasion of your own hideout, from inside the shared hideout: your own's put back first.
+            if (SharedHideout.In && mode != Shared && !inShared)
+            {
+                SharedHideout.LeaveThen(null, () => Launch(mode));
+                return true;
+            }
+            // A practice or endless of the shared hideout from outside it: in first, then the siege.
+            if (inShared && !SharedHideout.In)
+            {
+                SharedHideout.Press(null, () => { if (SharedHideout.In) Launch(mode, true); });
+                return true;
+            }
             var app = Singleton<ClientApplication<IEftSession>>.Instance as TarkovApplication;
             var menu = app == null ? null : Traverse.Create(app).Field<MainMenuShowOperation>("_menuOperation").Value;
             if (menu == null) { Plugin.Log.LogWarning("Not at the main menu yet."); return false; }
-            if (!MenuReady) { Plugin.Log.LogInfo("The menu's still loading: the siege waits until it's ready."); return false; }
+            if (!MenuReady) { Plugin.Log.LogInfo($"The menu's still loading: the siege waits until it's ready (on {EFT.UI.Screens.EftScreenManager.Instance?.CurrentScreenController?.ScreenType.ToString() ?? "no screen"})."); return false; }
 
             var location = app.Session.LocationSettings.locations.Values.FirstOrDefault(l => IsSiege(l.Id));
             if (location == null) { Plugin.Log.LogError("The server has no siege location: is HideoutSiege.Server installed?"); return false; }
@@ -65,9 +115,22 @@ namespace HideoutSiege
             if (offline != null) Prepare(offline, location);
             // Before the hideout's read: a siege of your own doesn't use up the invasion's roll.
             Mode = mode ?? "";
+            Place = inShared ? Shared : "";
             // In case a Fika headless hosts it: it needs to know what your hideout looks like.
             SiegeOwner.Tell();
-            try { SPT.Common.Http.RequestHandler.PostJson(SiegeIds.RouteMode, Newtonsoft.Json.JsonConvert.SerializeObject(new { Mode })); }
+            try
+            {
+                string said = SPT.Common.Http.RequestHandler.PostJson(SiegeIds.RouteMode, Newtonsoft.Json.JsonConvert.SerializeObject(new { Mode, InShared = inShared }));
+                // The server doesn't have you in the shared hideout (it was restarted, or put you out): nothing to defend there.
+                if ((mode == Shared || inShared) && said != null && said.Contains("Refused"))
+                {
+                    Mode = "";
+                    Place = "";
+                    Restore();
+                    SharedHideout.NotInAnyMore();
+                    return false;
+                }
+            }
             catch (System.Exception e) { Plugin.Log.LogWarning("[siege] Couldn't tell the server which siege this is: " + e.Message); }
             AccessTools.Method(typeof(MainMenuShowOperation), "method_52").Invoke(menu, null);
             return true;

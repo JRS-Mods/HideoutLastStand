@@ -60,12 +60,36 @@ namespace HideoutSiege
             SainForSmugglers();
             // PIT Fireteams: your AI teammates fight beside you. None of the attackers can be talked round into one of
             // them, or made a friendly encounter: they're all here for your hideout.
-            Patch(harmony, "PIT Fireteams' friendly encounters", "pitTeam.Modules.FriendlyEncounterPopulation", "CanAdmit", nameof(PitNoFriends));
+            // (Two of them: one bot, or a group of them.)
+            Patch(harmony, "PIT Fireteams' friendly encounters", "pitTeam.Modules.FriendlyEncounterPopulation", "CanAdmit", nameof(PitNoFriends), args: new[] { typeof(EFT.BotOwner), typeof(int).MakeByRefType(), typeof(int).MakeByRefType(), typeof(int).MakeByRefType() });
+            Patch(harmony, "PIT Fireteams' friendly groups", "pitTeam.Modules.FriendlyEncounterPopulation", "CanAdmit", nameof(PitNoFriendlyGroup), args: new[] { typeof(System.Collections.Generic.IList<EFT.BotOwner>), typeof(int).MakeByRefType(), typeof(int).MakeByRefType(), typeof(int).MakeByRefType() });
             Patch(harmony, "PIT Fireteams' allegiance", "pitTeam.Modules.AllegiancePmcFriendship", "IsSelectedFriendly", nameof(PitNoFriends));
             Patch(harmony, "PIT Fireteams' recruiting", "pitTeam.Modules.AllegiancePmcFriendship", "CanRecruit", nameof(PitNoFriends));
         }
 
-        private static MethodInfo pitFollower;
+        private static bool huntPatched;
+
+        /// <summary>
+        /// MoreBotsAPI's hunt manager isn't set up for the hideout, so its look at each new bot threw, and that bot never came
+        /// in (PIT Fireteams' teammates and attackers alike). In a siege, what it throws there is let go.
+        /// </summary>
+        internal static void QuietHunts(Harmony harmony)
+        {
+            if (huntPatched) return;
+            huntPatched = true;
+            var target = AccessTools.Method(AccessTools.TypeByName("MoreBotsAPI.Components.HuntManager"), "OnBotCreated");
+            if (target == null) return;
+            try
+            {
+                harmony.Patch(target, finalizer: new HarmonyMethod(typeof(SiegeCompat), nameof(HuntsInSiege)));
+                Plugin.Log.LogInfo("[compat] Handling MoreBotsAPI's hunt manager in a siege.");
+            }
+            catch (Exception e) { Plugin.Log.LogWarning("[compat] Couldn't handle MoreBotsAPI's hunt manager: " + e.Message); }
+        }
+
+        private static Exception HuntsInSiege(Exception __exception) => __exception != null && SiegeLauncher.InSiege ? null : __exception;
+
+        private static Func<string, bool> pitFollower;
         private static bool pitLooked;
 
         /// <summary>One of PIT Fireteams' AI teammates (yours or another player's): on your side, defending.</summary>
@@ -75,11 +99,14 @@ namespace HideoutSiege
             if (!pitLooked)
             {
                 pitLooked = true;
-                pitFollower = AccessTools.Method(AccessTools.TypeByName("pitTeam.Modules.BossPlayers"), "IsFollowerProfileId", new[] { typeof(string) });
+                var method = AccessTools.Method(AccessTools.TypeByName("pitTeam.Modules.BossPlayers"), "IsFollowerProfileId", new[] { typeof(string) });
+                // Called as a delegate, not through reflection: it's asked whenever a bot meets anyone.
+                try { if (method != null && method.IsStatic && method.ReturnType == typeof(bool)) pitFollower = (Func<string, bool>)Delegate.CreateDelegate(typeof(Func<string, bool>), method); }
+                catch (Exception e) { Plugin.Log.LogWarning("[compat] PIT Fireteams' teammates can't be told apart: " + e.Message); }
                 if (pitFollower != null) Plugin.Log.LogInfo("[compat] PIT Fireteams found: your teammates defend the hideout with you.");
             }
             if (pitFollower == null) return false;
-            try { return (bool)pitFollower.Invoke(null, new object[] { player.ProfileId }); }
+            try { return pitFollower(player.ProfileId); }
             catch (Exception) { return false; }
         }
 
@@ -100,6 +127,14 @@ namespace HideoutSiege
             if (!SiegeMoves.Attacker(__0)) return true;
             __result = false;
             return false;
+        }
+
+        private static bool PitNoFriendlyGroup(System.Collections.Generic.IList<EFT.BotOwner> __0, ref bool __result)
+        {
+            if (__0 == null) return true;
+            foreach (var bot in __0)
+                if (SiegeMoves.Attacker(bot)) { __result = false; return false; }
+            return true;
         }
 
         // Smugglers are the game's arenaFighterEvent, which thinks with the PMC brain. SAIN takes that brain's own fighting
@@ -145,6 +180,18 @@ namespace HideoutSiege
             // HollywoodGraphics sets the bloom up as a raid starts, which is how it's known to be wanted on screen: it stands
             // down by itself when Amands Graphics is installed.
             Patch(harmony, "HollywoodGraphics' camera effects", "HollywoodGraphics.GraphicsControllerInitPatch", "Postfix", nameof(HollywoodBloomWanted));
+            // Extra Lives gives you your lives as a raid starts, but not in the hideout, which it knows by its scene
+            // (bunker_2). The siege is played in that scene, so you went in with none (or what an earlier raid left you),
+            // and died as if it weren't installed. A siege is a raid, so it's not the hideout to it: your lives are set as
+            // in any raid, and going down is its own downed and revive as in any raid.
+            Patch(harmony, "Extra Lives' lives in a siege", "ExtraLives.Patches.RaidStartPatch", "IsInHideout", nameof(ExtraLivesNotHideout));
+        }
+
+        private static bool ExtraLivesNotHideout(ref bool __result)
+        {
+            if (!SiegeLauncher.InSiege) return true;
+            __result = false;
+            return false;
         }
 
         private static void HollywoodBloomWanted() => SiegeBloom.Wanted();
@@ -155,7 +202,7 @@ namespace HideoutSiege
 
         private static bool TerritoriesNoCount(string __0) => !IsSiegeMap(__0);
 
-        private static void Patch(Harmony harmony, string what, string typeName, string method, string prefix, string fallbackTypeName = null)
+        private static void Patch(Harmony harmony, string what, string typeName, string method, string prefix, string fallbackTypeName = null, Type[] args = null)
         {
             try
             {
@@ -170,7 +217,7 @@ namespace HideoutSiege
                     }
                 }
                 if (type == null) return;
-                MethodInfo target = AccessTools.Method(type, method);
+                MethodInfo target = AccessTools.Method(type, method, args);
                 if (target == null) { Plugin.Log.LogWarning($"[compat] {what}: {typeName}.{method} has moved, so this isn't handled."); return; }
                 harmony.Patch(target, new HarmonyMethod(typeof(SiegeCompat), prefix));
                 Plugin.Log.LogInfo($"[compat] Handling {what}.");

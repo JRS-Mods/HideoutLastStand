@@ -56,13 +56,10 @@ namespace HideoutSiege
         // After each step: only how far along the line his legs took him counts, and only as far as he's allowed to go.
         // That's read from the stride itself, not from where his body ended up: whatever the game finds in his body's way
         // up there (and it can find something where he stands waiting) would otherwise keep him from ever setting off.
-        private float diagNext, diagRaw, diagAsked, diagStride; private int diagTry, diagApplied; private CollisionFlags diagFlags; // TEMP-DIAG
         private void Applied(CollisionFlags flags, Vector3 asked)
         {
             if (!Alive) return;
-            Vector3 now = bot.Position;
             float step = FastestStep * Time.deltaTime, stride = Vector3.Dot(player.MovementContext.PlayerAnimatorDeltaPosition, SiegeBreach.Outward);
-            diagApplied++; diagRaw += Out(now) - Out(last); diagAsked += Vector3.Dot(asked, SiegeBreach.Outward); diagStride += stride; diagFlags |= flags; // TEMP-DIAG
             at = Mathf.Clamp(at + Mathf.Clamp(stride, -step, step), low, high);
             Vector3 put = SiegeBreach.Doorway + SiegeBreach.Outward * at;
             // Feet on the step he's on. Felt for from where he last stood, not from where his body is now: the game keeps
@@ -97,34 +94,33 @@ namespace HideoutSiege
             float yaw = Mathf.Atan2(along.x, along.z) * Mathf.Rad2Deg, giveUp = Time.time + seconds;
             low = Mathf.Min(at, to);
             high = Mathf.Max(at, to);
-            float from = at, was = at, since = Time.time, looking = player.Rotation.x, turning = 0f;
+            float from = at, was = at, stalled = 0f, looking = player.Rotation.x, turning = 0f;
+            int byHand = 0;
             while (Alive && Time.time < giveUp)
             {
                 float left = Mathf.Abs(to - at);
                 if (left <= .02f) break;
                 // Having set off, then getting nowhere: something's in his way (the door), and this is as far as he goes.
-                if (Mathf.Abs(at - was) > .01f) { was = at; since = Time.time; }
-                else if (Mathf.Abs(at - from) > .1f && Time.time - since > StoppedAfter) break;
+                // Counted in frames' time, a long one cut short: one hitch as the camera came on (more of the hideout
+                // loading) counted as standing still, and he set the charge 2.2 m from the door, as if he'd thrown it.
+                // Only next to where he's going, too: further off, his legs stopped is all it is, and he's walked on by hand.
+                if (Mathf.Abs(at - was) > .01f) { was = at; stalled = 0f; }
+                else if (Mathf.Abs(at - from) > .1f)
+                {
+                    stalled += Mathf.Min(Time.deltaTime, .05f);
+                    if (stalled > StoppedAfter)
+                    {
+                        if (left < StopsShortBy) break;
+                        Along(Mathf.MoveTowards(at, to, speed * Time.deltaTime));
+                        byHand++;
+                    }
+                }
                 looking = Mathf.SmoothDampAngle(looking, yaw, ref turning, ComingRound, FastestTurn);
                 player.Rotation = new Vector2(looking, 0f);
                 // The game stops the legs of anyone asking to go forward while hardly moving, taking him to be up against
                 // a wall, and lets him go again only once he turns. Walking this slowly and dead straight, setting off
                 // and easing to a stop both look like that to it: he'd stand at the top of the stairs for good.
                 player.MovementContext.ObstacleCollisionFacade.Reset();
-                // TEMP-DIAG
-                if (Time.time >= diagNext)
-                {
-                    diagNext = Time.time + .2f;
-                    var m = player.MovementContext;
-                    Plugin.Log.LogInfo($"[rail] try {diagTry} at {at:F2}->{to:F2} out {Out(bot.Position):F2} applied {diagApplied} raw {diagRaw:F3} asked {diagAsked:F3} stride {diagStride:F3} flags {diagFlags} pom {(player.POM != null ? player.MovementContext.POMOffset.ToString("F3") : "none")} look {player.Rotation.x:F0} body {m.TransformRotation.eulerAngles.y:F0} speed {player.Speed:F2} clamped {m.ClampedSpeed:F2} smoothed {m.SmoothedCharacterMovementSpeed:F2} canWalk {m.CanWalk} dir {m.MovementDirection} anim {m.PlayerAnimatorDeltaPosition.magnitude / Mathf.Max(Time.deltaTime, .001f):F2} grounded {m.IsGrounded} state {m.CurrentState?.GetType().Name} vis {player.IsVisible}");
-                    diagApplied = 0; diagRaw = diagAsked = diagStride = 0f; diagFlags = CollisionFlags.None;
-                }
-                if (Mathf.Abs(at - from) < .05f && Time.time - since > 1.2f && diagTry < 2)
-                {
-                    diagTry++;
-                    since = Time.time;
-                    Plugin.Log.LogWarning($"[rail] Not moving: try {diagTry}.");
-                }
                 // Easing off over the last bit, so he stops where he's meant to rather than sliding on.
                 player.ChangeSpeed(Mathf.Lerp(Mathf.Min(speed, .1f), speed, Mathf.Clamp01(left / .5f)) - player.Speed);
                 player.Move(Vector2.up);
@@ -132,6 +128,20 @@ namespace HideoutSiege
             }
             low = high = at;
             if (Alive) player.Move(Vector2.zero);
+            if (byHand > 0) Plugin.Log.LogInfo($"[siege] The one with the charge stopped short on the stairs: walked on by hand for {byHand} frames, to {at:F2} m out.");
+        }
+
+        // His legs stopped further than this from where he's going: not the door in his way.
+        private const float StopsShortBy = .8f;
+
+        // Put this far out on the line, feet on the step there.
+        private void Along(float to)
+        {
+            at = Mathf.Clamp(to, low, high);
+            Vector3 put = SiegeBreach.Doorway + SiegeBreach.Outward * at;
+            put.y = Ground(put, last.y);
+            bot.Transform.position = put;
+            last = put;
         }
 
         /// <summary>Round on the spot to face this way, all of him, gently off and gently to a stop.</summary>

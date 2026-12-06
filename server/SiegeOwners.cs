@@ -108,6 +108,17 @@ public sealed class SiegeOwners(ProfileHelper profiles, ISptLogger<SiegeOwners> 
         return place < SiegeIds.StashBoxes ? place : -1;
     }
 
+    /// <summary>Everyone who's been in this player's siege (the owner too), never a headless.</summary>
+    public static List<string> PlayersOf(string owner)
+    {
+        lock (players)
+        {
+            var list = players.TryGetValue(owner, out var inIt) ? inIt.ToList() : [];
+            if (!list.Contains(owner)) list.Insert(0, owner);
+            return list.Where(s => !IsHeadless(s)).ToList();
+        }
+    }
+
     /// <summary>Whether this player's last siege was someone else's: the hideout's losses aren't theirs.</summary>
     public static bool IsGuest(string session) => guests.ContainsKey(session);
 

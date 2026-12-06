@@ -57,8 +57,8 @@ public sealed class SiegeObjectives(ItemHelper itemHelper, HandbookHelper handbo
 
     private static readonly Dictionary<string, string> Names = new()
     {
-        ["generator"] = "kept the generator running", ["intel"] = "kept them out of the Intelligence Center",
-        ["theft"] = "stopped the thief", ["prisoner"] = "took a prisoner", ["recovered"] = "got your stolen gun back",
+        ["generator"] = "mail.objective.generator", ["intel"] = "mail.objective.intel",
+        ["theft"] = "mail.objective.theft", ["prisoner"] = "mail.objective.prisoner", ["recovered"] = "mail.objective.recovered",
     };
 
     public Task OnLoadAsync(CancellationToken cancellationToken)
@@ -70,8 +70,9 @@ public sealed class SiegeObjectives(ItemHelper itemHelper, HandbookHelper handbo
     }
 
     /// <summary>A siege's result: what its objectives paid, and the thief's haul to take when the raid's settled.</summary>
-    public void Settle(MongoId owner, SiegeResultData result)
+    public void Settle(MongoId owner, SiegeResultData result, IEnumerable<string>? payees = null, string? stateId = null)
     {
+        // The shared hideout's: each player who was in it is paid; there's no thief (nobody's stash is theirs to rob).
         var met = result.Objectives ?? [];
         if (result.Victory)
         {
@@ -79,15 +80,18 @@ public sealed class SiegeObjectives(ItemHelper itemHelper, HandbookHelper handbo
             int roubles = met.Where(Pay.ContainsKey).Sum(o => Pay[o] * tier);
             if (roubles > 0)
             {
-                var money = new Item { Id = new MongoId(), Template = new MongoId(Roubles), Upd = new Upd { StackObjectsCount = roubles } };
-                string what = string.Join(", ", met.Where(Names.ContainsKey).Select(o => Names[o]));
-                post.SendDirectNpcMessageToPlayer(owner, Prapor, MessageType.MessageWithItems,
-                    $"Word is you held your hideout and {what}. That's worth something to people I know.", [money], 604800);
-                log.Info($"Hideout Last Stand: objectives met ({what}): {roubles:N0} roubles by message.");
+                foreach (string who in payees ?? [owner.ToString()])
+                {
+                    var money = new Item { Id = new MongoId(), Template = new MongoId(Roubles), Upd = new Upd { StackObjectsCount = roubles } };
+                    string what = string.Join(", ", met.Where(Names.ContainsKey).Select(o => SiegeLang.T(who, Names[o])));
+                    post.SendDirectNpcMessageToPlayer(new MongoId(who), Prapor, MessageType.MessageWithItems,
+                        SiegeLang.T(who, "mail.objectives", what), [money], 604800);
+                    log.Info($"Hideout Last Stand: objectives met ({what}): {roubles:N0} roubles by message to {who}.");
+                }
             }
         }
-        if (met.Contains("intel") || met.Contains("prisoner")) siegeStore.LearnNext(owner.ToString());
-        if (result.Theft) siegeStore.SetPendingTheft(owner.ToString(), true);
+        if (met.Contains("intel") || met.Contains("prisoner")) siegeStore.LearnNext(stateId ?? owner.ToString());
+        if (result.Theft && stateId is null) siegeStore.SetPendingTheft(owner.ToString(), true);
     }
 
     private static void AfterPmcRaid(MongoId sessionId, SptProfile fullServerProfile, string locationName)
@@ -103,9 +107,9 @@ public sealed class SiegeObjectives(ItemHelper itemHelper, HandbookHelper handbo
             if (best.Count == 0) return;
             instance.kept.Keep(id, pmc, best);
             SiegeLoot.Remove(pmc, best);
-            string name = instance.items.GetItemName(best[0].Item.Template);
+            string name = SiegeLang.Item(id, best[0].Item.Template, instance.items.GetItemName(best[0].Item.Template));
             instance.post.SendDirectNpcMessageToPlayer(sessionId, Prapor, MessageType.MessageWithItems,
-                $"One of them got out of your hideout with your {name}. You won't see that again, unless he comes back for more.", [], 604800);
+                SiegeLang.T(id, "mail.thief", name), [], 604800);
             instance.log.Info($"Hideout Last Stand: the thief got away with the {name}.");
         }
         catch (Exception e) { instance.log.Warning("Hideout Last Stand: couldn't settle the thief: " + e.Message); }

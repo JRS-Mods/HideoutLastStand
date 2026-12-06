@@ -65,27 +65,27 @@ namespace HideoutSiege
             string rub = SiegeUi.Font == null || SiegeUi.Font.HasCharacter('\u20bd') ? "\u20bd" : "RUB";
             var taken = defeat.Taken ?? new List<SiegeTakenItem>();
             var stash = taken.Select(t => (t.Name ?? "?", $"{t.Worth:N0} {rub}")).ToList();
-            if (stash.Count == 0) stash.Add(("Nothing worth taking", "-"));
-            if (taken.Count > 1) stash.Add(("All told", $"{taken.Sum(t => t.Worth):N0} {rub}"));
+            if (stash.Count == 0) stash.Add((Loc.T("defeat.nothingWorth"), "-"));
+            if (taken.Count > 1) stash.Add((Loc.T("defeat.allTold"), $"{taken.Sum(t => t.Worth):N0} {rub}"));
             if (defeat.Undefended)
                 return new List<(string, List<(string, string)>)>
                 {
-                    ("Taken from your stash", stash),
-                    ("Your defences", Undefended(defeat)),
+                    (Loc.T("defeat.taken"), stash),
+                    (Loc.T("defeat.defences"), Undefended(defeat)),
                 };
             return new List<(string, List<(string, string)>)>
             {
-                ("Taken from your stash", stash),
-                ("Wrecked in your hideout", Wrecked(defeat)),
-                ("Health and physical condition", new List<(string, string)>
+                (Loc.T("defeat.taken"), stash),
+                (Loc.T("defeat.wrecked"), Wrecked(defeat)),
+                (Loc.T("defeat.health"), new List<(string, string)>
                 {
-                    ("Health left", Percent(defeat.Health)), ("Energy left", Percent(defeat.Energy)),
-                    ("Hydration left", Percent(defeat.Hydration)), ("Before your next raid", "Heal up"),
+                    (Loc.T("defeat.healthLeft"), Percent(defeat.Health)), (Loc.T("defeat.energyLeft"), Percent(defeat.Energy)),
+                    (Loc.T("defeat.hydrationLeft"), Percent(defeat.Hydration)), (Loc.T("defeat.beforeNext"), Loc.T("defeat.healUp")),
                 }),
-                ("Your defences", new List<(string, string)>
+                (Loc.T("defeat.defences"), new List<(string, string)>
                 {
-                    ("Security level", $"{defeat.Security} of 3"), ("Most they could take", $"{defeat.Most}"),
-                    ("Medstation level", $"{defeat.Medstation} of 3"), ("Health it kept you at", Percent(.12 + .08 * defeat.Medstation)),
+                    (Loc.T("defeat.security"), Loc.T("report.of", defeat.Security, 3)), (Loc.T("defeat.most"), $"{defeat.Most}"),
+                    (Loc.T("defeat.medstation"), Loc.T("report.of", defeat.Medstation, 3)), (Loc.T("defeat.healthKept"), Percent(.12 + .08 * defeat.Medstation)),
                 }),
             };
         }
@@ -93,21 +93,21 @@ namespace HideoutSiege
         // A hideout nobody defended: what Security kept safe, and that nobody was hurt.
         private static List<(string Label, string Value)> Undefended(SiegeDefeatShown defeat) => new List<(string, string)>
         {
-            ("How they got in", defeat.Kind == "declined" ? "You let them in" : "You were out on a raid"),
-            ("Security level", $"{defeat.Security} of 3"),
-            ("Share of its worth they took", Percent(defeat.Share)),
-            ("Hurt or wrecked", "Nothing"),
+            (Loc.T("defeat.how"), defeat.Kind == "declined" ? Loc.T("defeat.letIn") : Loc.T("defeat.wereOut")),
+            (Loc.T("defeat.security"), Loc.T("report.of", defeat.Security, 3)),
+            (Loc.T("defeat.share"), Percent(defeat.Share)),
+            (Loc.T("defeat.hurt"), Loc.T("defeat.nothing")),
         };
 
-        internal static string Title(SiegeDefeatShown defeat) => defeat.Report ? "AFTER-ACTION REPORT" : defeat.Undefended ? "HIDEOUT RAIDED" : "HIDEOUT OVERRUN";
-        internal static string Subtitle(SiegeDefeatShown defeat) => defeat.Report ? "HOW IT WENT" : defeat.Kind == "declined" ? "YOU LET THEM IN" : defeat.Kind == "away" ? "WHILE YOU WERE OUT" : "WHAT THEY TOOK";
+        internal static string Title(SiegeDefeatShown defeat) => defeat.Report ? Loc.T("defeat.titleReport") : defeat.Undefended ? Loc.T("defeat.titleRaided") : Loc.T("defeat.titleOverrun");
+        internal static string Subtitle(SiegeDefeatShown defeat) => defeat.Report ? Loc.T("defeat.subReport") : defeat.Kind == "declined" ? Loc.T("defeat.subDeclined") : defeat.Kind == "away" ? Loc.T("defeat.subAway") : Loc.T("defeat.subTook");
 
         // "Security: level 3 to level 2", one a row, or that nothing was.
         private static List<(string Label, string Value)> Wrecked(SiegeDefeatShown defeat)
         {
             var rows = (defeat.Wrecked ?? new List<SiegeWreckedPart>()).Select(w => (w.Name ?? "?", $"{w.Was} → {w.Now}")).ToList();
-            if (rows.Count == 0) rows.Add(("Nothing they could get at", "-"));
-            else rows.Add(("To put it right", "Rebuild it in the hideout"));
+            if (rows.Count == 0) rows.Add((Loc.T("defeat.nothingWrecked"), "-"));
+            else rows.Add((Loc.T("defeat.putRight"), Loc.T("defeat.rebuild")));
             return rows;
         }
 
@@ -170,7 +170,7 @@ namespace HideoutSiege
             Plugin.Log.LogInfo("[siege] The statistics screen's heading: " + string.Join(", ", words.Select(t => $"'{t.text}' ({t.name}, {t.fontSize:F0})")));
             if (words.Count > 0) words[0].text = Title(showing);
             if (words.Count > 1) words[1].text = Subtitle(showing);
-            if (location != null) location.text = "Your hideout";
+            if (location != null) location.text = Loc.T("defeat.yourHideout");
 
             // The sections, two to a column as the game lays them out.
             GameObject column = null;
@@ -318,7 +318,7 @@ namespace HideoutSiege
                 SiegeUi.Text(new Rect(0f, 66f * unit, sw, 18f * unit), Subtitle(showing), middle, 11f * unit, Faded(SiegeUi.Dim, fade));
                 float dot = 6f * unit;
                 SiegeUi.Fill(new Rect(sw / 2f - 62f * unit, 96f * unit - dot / 2f, dot, dot), Faded(SiegeUi.Ink, fade));
-                SiegeUi.Text(new Rect(sw / 2f - 50f * unit, 86f * unit, 200f * unit, 20f * unit), "Your hideout", left, 15f * unit, Faded(SiegeUi.Ink, fade));
+                SiegeUi.Text(new Rect(sw / 2f - 50f * unit, 86f * unit, 200f * unit, 20f * unit), Loc.T("defeat.yourHideout"), left, 15f * unit, Faded(SiegeUi.Ink, fade));
 
                 float y = 140f * unit;
                 void Header(string text)
@@ -349,55 +349,57 @@ namespace HideoutSiege
                 }
                 var taken = showing.Taken ?? new List<SiegeTakenItem>();
                 var lost = new Color(1f, .5f, .4f, 1f);
-                Header("Taken from your stash");
-                if (taken.Count == 0) Row("Nothing worth taking", "-");
+                Header(Loc.T("defeat.taken"));
+                if (taken.Count == 0) Row(Loc.T("defeat.nothingWorth"), "-");
                 foreach (var item in taken) Row(item.Name ?? "?", $"{item.Worth:N0} {rub}", lost);
-                if (taken.Count > 1) Row("All told", $"{taken.Sum(t => t.Worth):N0} {rub}", lost);
+                if (taken.Count > 1) Row(Loc.T("defeat.allTold"), $"{taken.Sum(t => t.Worth):N0} {rub}", lost);
                 y += 16f * unit;
 
                 if (showing.Undefended)
                 {
-                    Header("Your defences");
+                    Header(Loc.T("defeat.defences"));
                     foreach (var (label, value) in Undefended(showing)) Row(label, value);
                     y += 18f * unit;
-                    SiegeUi.Text(new Rect(x, y, w, row), "A better Security station and they take less. Defend it, and they might take nothing.", middle, 13f * unit, Faded(SiegeUi.Dim, fade));
+                    SiegeUi.Text(new Rect(x, y, w, row), Loc.T("defeat.adviceUndefended"), middle, 13f * unit, Faded(SiegeUi.Dim, fade));
                 }
                 else
                 {
-                Header("Wrecked in your hideout");
-                foreach (var (label, value) in Wrecked(showing)) Row(label, value, value == "-" || label == "To put it right" ? (Color?)null : lost);
+                Header(Loc.T("defeat.wrecked"));
+                foreach (var (label, value) in Wrecked(showing)) Row(label, value, value == "-" || label == Loc.T("defeat.putRight") ? (Color?)null : lost);
                 y += 16f * unit;
 
-                Header("Health and physical condition");
-                Row("Health left", Percent(showing.Health));
-                Row("Energy left", Percent(showing.Energy));
-                Row("Hydration left", Percent(showing.Hydration));
-                Row("Before your next raid", "Heal up", new Color(1f, .78f, .35f, 1f));
+                Header(Loc.T("defeat.health"));
+                Row(Loc.T("defeat.healthLeft"), Percent(showing.Health));
+                Row(Loc.T("defeat.energyLeft"), Percent(showing.Energy));
+                Row(Loc.T("defeat.hydrationLeft"), Percent(showing.Hydration));
+                Row(Loc.T("defeat.beforeNext"), Loc.T("defeat.healUp"), new Color(1f, .78f, .35f, 1f));
                 y += 16f * unit;
 
-                Header("Your defences");
-                Row("Security level", $"{showing.Security} of 3");
-                Row("Most they could take", $"{showing.Most}");
-                Row("Medstation level", $"{showing.Medstation} of 3");
-                Row("Health it kept you at", Percent(.12 + .08 * showing.Medstation));
+                Header(Loc.T("defeat.defences"));
+                Row(Loc.T("defeat.security"), Loc.T("report.of", showing.Security, 3));
+                Row(Loc.T("defeat.most"), $"{showing.Most}");
+                Row(Loc.T("defeat.medstation"), Loc.T("report.of", showing.Medstation, 3));
+                Row(Loc.T("defeat.healthKept"), Percent(.12 + .08 * showing.Medstation));
                 y += 18f * unit;
                 string advice = showing.Security < 3 || showing.Medstation < 3
-                    ? "A better Security station and they take less. A better Medstation and you come round less hurt."
-                    : "With Security and the Medstation as good as they get, that's the least it could have cost.";
+                    ? Loc.T("defeat.advice")
+                    : Loc.T("defeat.adviceBest");
                 SiegeUi.Text(new Rect(x, y, w, row), advice, middle, 13f * unit, Faded(SiegeUi.Dim, fade));
                 }
 
                 // A defeat's report, in a line: the rest is on the game's own screen when there's room for it.
                 if (showing.Extra != null)
                 {
-                    var combat = showing.Extra.Find(e => e.Caption == "Combat").Rows;
+                    var combat = showing.Extra.Find(e => e.Caption == Loc.T("report.combat")).Rows;
                     if (combat != null) SiegeUi.Text(new Rect(x, y + row, w, row), string.Join("   ·   ", combat.ConvertAll(r => r.Label + " " + r.Value)), middle, 12f * unit, Faded(SiegeUi.Dim, fade));
                 }
                 buttons:
                 bool overNext = nextButton.Contains(mouse), overBack = back != null && backButton.Contains(mouse);
-                SiegeUi.Text(nextButton, "NEXT", middle, 20f * unit, Faded(overNext ? Color.white : SiegeUi.Ink, fade));
-                if (back != null) SiegeUi.Text(backButton, "BACK", middle, 16f * unit, Faded(overBack ? Color.white : SiegeUi.Dim, fade));
+                SiegeUi.Text(nextButton, Loc.T("defeat.next"), middle, 20f * unit, Faded(overNext ? Color.white : SiegeUi.Ink, fade));
+                if (back != null) SiegeUi.Text(backButton, Loc.T("defeat.back"), middle, 16f * unit, Faded(overBack ? Color.white : SiegeUi.Dim, fade));
             }
+            // It has the screen: nothing of the game's under it takes a click.
+            SiegeUiShield.Cover("defeat", new Rect(0, 0, Screen.width, Screen.height));
             bool enter = Event.current.type == EventType.KeyDown && (Event.current.keyCode == KeyCode.Return || Event.current.keyCode == KeyCode.KeypadEnter);
             if (enter) Event.current.Use();
             if (GUI.Button(nextButton, GUIContent.none, GUIStyle.none) || enter) Close(true);
@@ -422,12 +424,13 @@ namespace HideoutSiege
             SiegeDefeatShown defeat = null;
             try
             {
-                string json = RequestHandler.PostJson(SiegeIds.RouteState, "{}");
+                string json = RequestHandler.PostJson(SiegeIds.RouteState, SiegeBackend.Hello);
                 defeat = string.IsNullOrEmpty(json) ? null : JsonConvert.DeserializeObject<SiegeStatus>(json)?.Defeat;
             }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't ask whether a siege was lost: " + e.Message); }
             // After a siege, how it went: with a defeat, on its screen; otherwise a screen of its own.
             var report = SiegeAfterAction.Pending;
+            Plugin.Log.LogInfo($"[siege] Before the treatment screen: {(report != null ? "a report" : "no report")}, {(defeat == null ? "no defeat" : SiegeDefeatScreen.Handled(defeat) ? "a defeat already seen" : "a defeat")}.");
             if (report != null)
             {
                 SiegeAfterAction.Pending = null;

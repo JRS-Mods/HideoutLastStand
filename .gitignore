@@ -2,3 +2,30 @@ bin/
 obj/
 dist/
 *.user
+dev/remote_seed/
+dev/last_remote_server.log
+dev/clips/
+dev/seed_out/
+
+# Logs, test output and private test helpers
+LogOutput.log
+User-logs/
+dev/last_*
+dev/*.out
+dev/perf_run*
+dev/run_*
+dev/last_test_shots/
+dev/remote.sh
+dev/remote_profiles.py
+dev/duo.sh
+dev/live2_launch.ps1
+
+# Notes kept out of the repo, and the tablet's unused source assets
+PLAN-*.md
+CHECKLIST-*.md
+FIXES-*.md
+REVIEW-*.md
+TESTLIST-*.md
+assets/bundles/
+assets/tablet/
+assets/rugged tablet 3d model.zip

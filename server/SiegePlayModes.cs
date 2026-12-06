@@ -18,6 +18,8 @@ public record SiegeModeData : IRequestData
 {
     // "" for a real invasion, "practice" or "endless".
     public string? Mode { get; init; }
+    // Practice or endless in the shared hideout (the player's inside it), not their own.
+    public bool? InShared { get; init; }
 }
 
 /// <summary>
@@ -29,19 +31,24 @@ public record SiegeModeData : IRequestData
 [Injectable(InjectionType.Singleton, TypePriority = OnLoadOrder.PostLoad + 53)]
 public sealed class SiegePlayModes(ICloner cloner, SPTarkov.Server.Core.Helpers.Profile.ProfileHelper profiles, ISptLogger<SiegePlayModes> logger) : IOnLoad
 {
-    public const string Practice = "practice", Endless = "endless";
+    public const string Practice = "practice", Endless = "endless", Shared = "shared";
     private static SiegePlayModes? instance;
     private readonly ICloner clone = cloner;
     private readonly ISptLogger<SiegePlayModes> log = logger;
     // The mode of each player's own siege, as their game said when they started it.
     private static readonly ConcurrentDictionary<string, string> modes = new();
+    // Whose siege of their own is of the shared hideout, not their own (they're inside it as it starts).
+    private static readonly ConcurrentDictionary<string, bool> inShared = new();
     // What each player had as a siege started, to put back after a practice.
     private static readonly ConcurrentDictionary<string, (List<Item> Items, BotBaseHealth? Health)> before = new();
 
-    public static void Set(string session, string? mode)
+    public static void Set(string session, string? mode, bool shared = false)
     {
-        modes[session] = mode is Practice or Endless ? mode : "";
-        instance?.log.Info($"Hideout Last Stand: {session} starts {(modes[session] == "" ? "the defence" : "a siege of their own: " + modes[session])}.");
+        // The shared hideout's siege counts only for someone who is inside it.
+        modes[session] = mode is Practice or Endless || (mode == Shared && SharedHideout.IsInside(session)) ? mode : "";
+        // So does a practice or endless of it.
+        inShared[session] = shared && modes[session] is Practice or Endless && SharedHideout.IsInside(session);
+        instance?.log.Info($"Hideout Last Stand: {session} starts {(modes[session] == "" ? "the defence" : "a siege of their own: " + modes[session])}{(inShared[session] ? ", in the shared hideout" : "")}.");
     }
 
     /// <summary>The mode of the siege this player's in: their own, or the one they're helping in (or hosting, for a headless).</summary>
@@ -49,8 +56,25 @@ public sealed class SiegePlayModes(ICloner cloner, SPTarkov.Server.Core.Helpers.
 
     public static bool IsPractice(string session) => Of(session) == Practice;
     public static bool IsEndless(string session) => Of(session) == Endless;
+    /// <summary>A siege of the shared hideout: everyone inside defends it, and what it costs is the shared hideout's, not anyone's stash.</summary>
+    public static bool IsShared(string session) => Of(session) == Shared;
     /// <summary>Practice or endless: nothing's taken from the stash, and it doesn't count towards invasions.</summary>
     public static bool OwnSiege(string session) => Of(session) != "";
+
+    /// <summary>A practice or endless of the shared hideout: the player stays inside it for the raid.</summary>
+    public static bool OwnInShared(string session) => inShared.TryGetValue(SiegeOwners.Of(SiegeOwners.SiegeOf(session)), out bool yes) && yes && OwnSiege(session) && !IsShared(session);
+
+    /// <summary>A siege of the shared hideout, its invasion or someone's own siege of it: the player's inside it for the raid.</summary>
+    public static bool InSharedHideout(string session) => IsShared(session) || OwnInShared(session);
+
+    /// <summary>
+    /// Nothing that's the hideout's is spent or damaged: a practice, or a siege of your own in the shared hideout (its
+    /// defences, its sentries' rounds and the others' guns aren't yours to lose).
+    /// </summary>
+    public static bool Spares(string session) => IsPractice(session) || OwnInShared(session);
+
+    /// <summary>A practice whose start was noted: once it's over, the inventory is put back as it was then.</summary>
+    public static bool WillPutBack(string session) => IsPractice(session) && before.ContainsKey(session);
 
     public Task OnLoadAsync(CancellationToken cancellationToken)
     {
@@ -60,7 +84,7 @@ public sealed class SiegePlayModes(ICloner cloner, SPTarkov.Server.Core.Helpers.
         void Patch(string method, string? prefix, string? postfix)
         {
             var target = AccessTools.Method(type, method);
-            if (target is null) { logger.Warning($"Hideout Last Stand: couldn't find {method}, so practice sieges aren't safe: avoid them."); return; }
+            if (target is null) { log.Warning($"Hideout Last Stand: couldn't find {method}, so practice sieges aren't safe: avoid them."); return; }
             harmony.Patch(target, prefix is null ? null : new HarmonyMethod(typeof(SiegePlayModes), prefix), postfix is null ? null : new HarmonyMethod(typeof(SiegePlayModes), postfix));
         }
         Patch("StartLocalRaidAsync", nameof(RaidStarting), null);

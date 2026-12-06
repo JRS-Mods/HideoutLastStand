@@ -16,6 +16,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\shared\SiegeIds.cs" Link="SiegeIds.cs" />
+    <EmbeddedResource Include="..\locales\server\en.json" LogicalName="HideoutSiege.Server.en.json" />
     <Reference Include="0Harmony" HintPath="$(Runtime)/0Harmony.dll" Private="false" />
     <Reference Include="SPTarkov.DI" HintPath="$(Runtime)\SPTarkov.DI.dll" Private="false" />
     <Reference Include="SPTarkov.Server.Core" HintPath="$(Runtime)\SPTarkov.Server.Core.dll" Private="false" />

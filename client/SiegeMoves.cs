@@ -63,7 +63,11 @@ namespace HideoutSiege
         internal static bool Seen(Vector3 at)
         {
             int mask = LayersMaskController.HighPolyWithTerrainMask | EFTHardSettings.Instance.MOVEMENT_MASK;
-            return SiegeDirector.Defenders().Any(d => !Physics.Linecast(at + Vector3.up * 1.4f, d.Position + Vector3.up * 1.4f, mask, QueryTriggerInteraction.Ignore));
+            Vector3 eye = at + Vector3.up * 1.4f;
+            var defenders = SiegeDirector.Defenders();
+            for (int i = 0; i < defenders.Count; i++)
+                if (!Physics.Linecast(eye, defenders[i].Position + Vector3.up * 1.4f, mask, QueryTriggerInteraction.Ignore)) return true;
+            return false;
         }
 
         /// <summary>

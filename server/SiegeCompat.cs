@@ -40,7 +40,26 @@ public sealed class SiegeCompat(ISptLogger<SiegeCompat> logger) : IOnLoad
             try { harmony.Patch(rewrite, postfix: new HarmonyMethod(typeof(SiegeCompat), nameof(VagabondLocations))); logger.Info("Hideout Last Stand: Vagabond found: the siege is kept out of its travels."); }
             catch (Exception e) { logger.Warning("Hideout Last Stand: couldn't keep the siege open with Vagabond: " + e.Message); }
         }
+        // Fika + PIT Fireteams: PIT's recruits come in as friend requests, which Fika's own list doesn't hold. Accepting or
+        // declining one, Fika looked it up with Single() and threw "Sequence contains no matching element", and the throw
+        // stopped the request before PIT's handler (which runs after it) got it: so they could be neither accepted nor
+        // declined. Not finding one is now just "no such request" to Fika, and PIT's handler does the rest.
+        var fikaRequests = AccessTools.TypeByName("FikaServer.Services.Cache.FriendRequestsService");
+        var hasRequest = fikaRequests?.GetMethods(BindingFlags.Public | BindingFlags.Instance)
+            .FirstOrDefault(m => m.Name == "HasFriendRequest" && m.GetParameters().Length == 3);
+        if (hasRequest != null)
+        {
+            try { harmony.Patch(hasRequest, finalizer: new HarmonyMethod(typeof(SiegeCompat), nameof(FikaNoSuchRequest))); }
+            catch (Exception e) { logger.Warning("Hideout Last Stand: couldn't fix Fika's friend requests for PIT's recruits: " + e.Message); }
+        }
         return Task.CompletedTask;
+    }
+
+    private static Exception? FikaNoSuchRequest(Exception? __exception, ref bool __result)
+    {
+        if (__exception is not InvalidOperationException) return __exception;
+        __result = false;
+        return null;
     }
 
     private void Patch(Harmony harmony, string what, Type? type, string method, string prefix, int priority = Priority.Normal)

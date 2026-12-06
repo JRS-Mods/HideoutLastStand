@@ -15,4 +15,5 @@ while ((Get-Date) -lt $deadline) {
 }
 if ($ServerOnly) { return }
 $cfg = '{\"BackendUrl\":\"https://127.0.0.1:6969\",\"Version\":\"live\",\"MatchingVersion\":\"live\"}'
-Start-Process (Join-Path $spt 'EscapeFromTarkov.exe') -WorkingDirectory $spt -ArgumentList "-token=$Token -config=$cfg -screen-fullscreen 0 -screen-width 1280 -screen-height 720"
+# Respect the player's saved display settings: forcing a small window can affect later sessions.
+Start-Process (Join-Path $spt 'EscapeFromTarkov.exe') -WorkingDirectory $spt -ArgumentList "-token=$Token -config=$cfg"

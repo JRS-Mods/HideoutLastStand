@@ -26,7 +26,7 @@ namespace HideoutSiege
 
         internal sealed class Mark : MonoBehaviour { }
 
-        internal static void Offer() => SiegeDecor.Offer(DecorKey, "Blast shield", Limit, () => Look("Hideout Siege blast shield (decor)"), "Other");
+        internal static void Offer() => SiegeDecor.Offer(DecorKey, Loc.T("decor.shield"), Limit, () => Look("Hideout Siege blast shield (decor)"), "Other");
 
         private static GameObject Look(string name)
         {
@@ -76,56 +76,287 @@ namespace HideoutSiege
     }
 
     /// <summary>
-    /// Security cameras (with the Security station's CCTV): placed with Hideout Interiors, watched at the Security station.
+    /// Security cameras (with Surveillance built): placed with Hideout Interiors, watched at a monitor, the Security station
+    /// or the Surveillance desk. Each is the game's own security camera (the Security station's at level 3), copied from the
+    /// hideout: on its wall bracket, put wherever you like with Hideout Interiors (lifted with its arrows onto a wall, the
+    /// ceiling or a shelf, and turned with its rings), or on a post to stand on the floor. It sees the way its lens points.
     /// They need power, from the generator or the emergency battery, and a blast or a saboteur puts one out.
     /// </summary>
     internal static class SiegeCctv
     {
-        internal const string DecorKey = "hideoutsiege.cctv";
+        internal const string DecorKey = "hideoutsiege.cctv", WallKey = "hideoutsiege.cctvwall";
         internal const int Limit = 4;
+        internal sealed class Wall : MonoBehaviour { }
         private static Mesh mesh;
         private static Material look;
         private static bool loaded;
         internal static readonly List<Transform> Cameras = new List<Transform>();
 
-        internal static void Offer() => SiegeDecor.Offer(DecorKey, "Security camera", Limit, () => Look("Hideout Siege camera (decor)"), "Other");
+        internal static void Offer()
+        {
+            SiegeDecor.Offer(DecorKey, Loc.T("decor.camera"), Limit, () => Look("Hideout Siege camera (decor)"), "Other");
+            SiegeDecor.Offer(WallKey, Loc.T("decor.wallCamera"), Limit, () => WallLook("Hideout Siege wall camera (decor)"), "Other");
+        }
+
+        // The game's own security camera (tools\cctv\extract.py), on top of a slim post of this height.
+        private const float Post = 1.6f;
+        private static Mesh head;
+        private static Material headLook, postLook;
 
         private static GameObject Look(string name)
+        {
+            Load();
+            if (head == null && SiegeGameProps.Find(SiegeGameProps.Camera, SiegeGameProps.CameraPart) == null)
+                return SiegeDecor.Shape(name, mesh, look, new Vector3(.2f, 2f, .2f), new Color(.78f, .77f, .73f));
+            return Build(name);
+        }
+
+        // ---- the game's camera --------------------------------------------------------------------------------------
+
+        internal const string GameCamera = "Hideout Siege game camera";
+        // The hideout's own cameras are named this ("CameraStreet", "CameraStreet (1)"...): the Security station's seven at
+        // level 3, the shooting range's three at its level 2.
+        internal const string GameCameraName = "CameraStreet";
+
+        private static readonly List<Transform> gameCams = new List<Transform>();
+        private static Object gameCamsFrom;
+
+        /// <summary>
+        /// The hideout's own security cameras that are up (their station built that far), hooked up to the monitors with
+        /// yours: looked for once a scene, under the Security station and the shooting range only.
+        /// </summary>
+        internal static List<Transform> GameCameras()
+        {
+            if (gameCamsFrom == null || gameCams.Any(c => c == null))
+            {
+                gameCams.Clear();
+                gameCamsFrom = null;
+                foreach (var area in Object.FindObjectsOfType<EFT.Hideout.HideoutArea>(true))
+                {
+                    var type = area != null && area.AreaTemplate != null ? area.AreaTemplate.Type : (EAreaType)(-1);
+                    if (type != EAreaType.Security && type != EAreaType.ShootingRange) continue;
+                    // Ours are copies of the Library: never these.
+                    if (area.name.StartsWith("Hideout Siege area")) continue;
+                    gameCamsFrom = area;
+                    gameCams.AddRange(area.GetComponentsInChildren<Transform>(true)
+                        .Where(t => t.name.StartsWith(GameCameraName) && t.Find(SiegeGameProps.CameraPart) != null));
+                }
+                // The same order in every game (a camera's put out by its number).
+                gameCams.Sort((a, b) => string.CompareOrdinal(a.parent?.parent?.parent?.name + "/" + a.name, b.parent?.parent?.parent?.name + "/" + b.name));
+            }
+            return gameCams.Where(c => c != null && c.gameObject.activeInHierarchy).ToList();
+        }
+
+        /// <summary>Whether this is a camera: one of yours (placed) or one of the hideout's own.</summary>
+        internal static bool IsCamera(Transform t) =>
+            t != null && (t.Find(GameCamera) != null || t.GetComponent<Wall>() != null || (t.name.StartsWith(GameCameraName) && t.Find(SiegeGameProps.CameraPart) != null)
+                || t.name.StartsWith("Hideout Siege camera") || t.name.StartsWith("Hideout Siege wall camera"));
+
+        /// <summary>A camera's name for keeping which screen shows it: Hideout Interiors' id for one of yours (the same in the
+        /// hideout and a siege), its own name for one of the hideout's.</summary>
+        internal static string KeyOf(Transform camera)
+        {
+            if (camera == null) return null;
+            if (camera.name.StartsWith(GameCameraName) && camera.Find(SiegeGameProps.CameraPart) != null) return "game:" + camera.name;
+            return SiegeDecor.IdOf(camera) ?? FormattableString.Invariant($"at:{camera.position.x:F1},{camera.position.y:F1},{camera.position.z:F1}");
+        }
+        // The game's camera in its own space: it hangs off its plate (at y = 0) and looks down -y, +z its way up. Its lens is
+        // here, looking this way (a little below level).
+        private static readonly Vector3 LensAt = new Vector3(0f, -.277f, .061f), LensLooks = new Vector3(0f, -.98f, -.19f);
+        // Turned to look along +z with +y up: its plate's back is at z = 0 and the bottom of it this far below its middle.
+        private static readonly Quaternion Upright = Quaternion.Euler(-90f, 0f, 0f);
+        private const float PlateFoot = .044f;
+
+        // A copy of the game's camera on this, its plate's back at the given place's z, its bottom at its y. Null if the
+        // hideout hasn't one to copy.
+        private static Transform GameHead(Transform on, Vector3 at)
+        {
+            var copy = SiegeGameProps.Copy(SiegeGameProps.Camera, SiegeGameProps.CameraPart);
+            if (copy == null) return null;
+            copy.name = GameCamera;
+            copy.transform.SetParent(on, false);
+            copy.transform.localPosition = at + new Vector3(0f, PlateFoot, 0f);
+            copy.transform.localRotation = Upright;
+            return copy.transform;
+        }
+
+        // The bracket camera: the game's own, on its bracket. Its plate's back is at z = 0 and its foot at y = 0, so it sits
+        // flat on whatever it's put against; where it goes and which way it looks are up to you. (Without the game's to
+        // copy, a head of our own on an arm out from a plate.)
+        private static GameObject WallLook(string name)
+        {
+            Load();
+            var root = new GameObject(name) { layer = LayerMask.NameToLayer("LowPolyCollider") };
+            root.AddComponent<Wall>();
+            if (GameHead(root.transform, Vector3.zero) != null) return root;
+            var mount = new GameObject("mount") { layer = root.layer }.transform;
+            mount.SetParent(root.transform, false);
+            Part(mount, "plate", new Vector3(0f, .09f, .01f), new Vector3(.12f, .18f, .02f));
+            Part(mount, "arm", new Vector3(0f, .09f, .12f), new Vector3(.035f, .035f, .2f));
+            var camera = new GameObject("camera") { layer = root.layer };
+            camera.transform.SetParent(mount, false);
+            camera.transform.localPosition = new Vector3(0f, .11f, .2f);
+            if (head != null)
+            {
+                camera.AddComponent<MeshFilter>().sharedMesh = head;
+                camera.AddComponent<MeshRenderer>().sharedMaterial = headLook;
+            }
+            else Part(camera.transform, "box", new Vector3(0f, .05f, .1f), new Vector3(.1f, .1f, .25f));
+            return root;
+        }
+
+        private static void Part(Transform parent, string name, Vector3 at, Vector3 size)
+        {
+            var part = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            Object.Destroy(part.GetComponent<Collider>());
+            part.name = name;
+            part.transform.SetParent(parent, false);
+            part.transform.localPosition = at;
+            part.transform.localScale = size;
+            var renderer = part.GetComponent<MeshRenderer>();
+            if (postLook == null) postLook = new Material(renderer.sharedMaterial) { name = "Hideout Siege camera post", color = new Color(.46f, .47f, .48f) };
+            renderer.sharedMaterial = postLook;
+        }
+
+        internal static bool OnWall(Transform camera) => camera != null && camera.GetComponent<Wall>() != null;
+
+        private static void Load()
         {
             if (!loaded)
             {
                 loaded = true;
-                try { (mesh, look) = SiegeDecor.Model("cctv", false, 0f, .35f); }
-                catch (Exception e) { mesh = null; Plugin.Log.LogWarning("[siege] Couldn't load the camera's model: " + e.Message); }
+                try { (head, headLook) = SiegeDecor.Model("cctv_cam", false, .3f, .45f); }
+                catch (Exception e) { head = null; Plugin.Log.LogInfo("[siege] No game camera model (" + e.Message + "): the plain one."); }
+                if (head == null)
+                    try { (mesh, look) = SiegeDecor.Model("cctv", false, 0f, .35f); }
+                    catch (Exception e) { mesh = null; Plugin.Log.LogWarning("[siege] Couldn't load the camera's model: " + e.Message); }
             }
-            return SiegeDecor.Shape(name, mesh, look, new Vector3(.2f, 2f, .2f), new Color(.78f, .77f, .73f));
         }
 
-        internal static void Reset() => Cameras.Clear();
+        private static GameObject Build(string name)
+        {
+            var root = new GameObject(name) { layer = LayerMask.NameToLayer("LowPolyCollider") };
+            var post = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            Object.Destroy(post.GetComponent<Collider>());
+            post.name = "post";
+            post.transform.SetParent(root.transform, false);
+            post.transform.localPosition = new Vector3(0f, Post / 2f, 0f);
+            post.transform.localScale = new Vector3(.05f, Post, .05f);
+            var renderer = post.GetComponent<MeshRenderer>();
+            if (postLook == null) postLook = new Material(renderer.sharedMaterial) { name = "Hideout Siege camera post", color = new Color(.46f, .47f, .48f) };
+            renderer.sharedMaterial = postLook;
+            // The game's camera on the post's front, near its top; or a head of our own on top of it.
+            if (GameHead(root.transform, new Vector3(0f, Post - .19f, .025f)) != null) return root;
+            var camera = new GameObject("camera") { layer = root.layer };
+            camera.transform.SetParent(root.transform, false);
+            camera.transform.localPosition = new Vector3(0f, Post, 0f);
+            camera.AddComponent<MeshFilter>().sharedMesh = head;
+            camera.AddComponent<MeshRenderer>().sharedMaterial = headLook;
+            return root;
+        }
+
+        internal static void Reset()
+        {
+            Cameras.Clear();
+            // What the last siege had out: a camera put out at the same number this time must still go out.
+            shownOut = "";
+            SiegeCamModes.Reset();
+        }
 
         internal static void Arm()
         {
             Cameras.Clear();
             var placed = SiegeDecor.Placed(DecorKey, Limit);
-            if (!HideoutCopy.Unlocked(SiegeUnlocks.Cctv)) { foreach (var c in placed) c.gameObject.SetActive(false); if (placed.Count > 0) Plugin.Log.LogInfo("[siege] Your cameras aren't wired up: build CCTV at the Security station."); return; }
+            placed.AddRange(SiegeDecor.Placed(WallKey, Limit));
+            if (!HideoutCopy.Unlocked(SiegeUnlocks.Cctv)) { foreach (var c in placed) c.gameObject.SetActive(false); SiegeDecor.NotBuilt(Loc.T("decor.camera"), placed.Count); if (placed.Count > 0) Plugin.Log.LogInfo("[siege] Your cameras aren't wired up: build CCTV at the Security station."); return; }
             foreach (var c in placed)
             {
                 foreach (var col in c.GetComponentsInChildren<Collider>(true)) col.enabled = false;
                 Cameras.Add(c);
             }
+            // The hideout's own cameras (the Security station's at level 3) are wired up with yours.
+            var own = GameCameras();
+            Cameras.AddRange(own);
+            if (own.Count > 0) Plugin.Log.LogInfo($"[siege] {own.Count} of the hideout's own cameras are hooked up too.");
+            // (The tablet's raid page took a still from each camera here; with the tablet unhooked nothing shows them, so they
+            // aren't taken: a render and a JPEG written for each camera at every siege's start.)
             if (Cameras.Count > 0) Plugin.Log.LogInfo($"[siege] {Cameras.Count} cameras are watching.");
         }
 
         /// <summary>Where a camera looks from, and which way.</summary>
-        internal static (Vector3 Eye, Quaternion Look) View(Transform camera) =>
-            (camera.TransformPoint(new Vector3(0f, 1.95f, .27f)), camera.rotation * Quaternion.Euler(12f, 0f, 0f));
+        internal static (Vector3 Eye, Quaternion Look) View(Transform camera)
+        {
+            // The game's camera (one of the hideout's own, or ours, a copy of it): from just in front of its lens, the way the
+            // lens points, rolled with it.
+            var game = camera.name.StartsWith(GameCameraName) ? camera : camera.Find(GameCamera);
+            if (game != null)
+            {
+                Vector3 looks = game.TransformDirection(LensLooks).normalized;
+                return (game.TransformPoint(LensAt) + looks * .06f, Quaternion.LookRotation(looks, game.TransformDirection(Vector3.forward)));
+            }
+            // A bracket camera: from its head's lens, the way its head points however it's been placed and turned (the game's
+            // camera looks forward and down, as on the post).
+            var head = OnWall(camera) ? camera.Find("mount/camera") : null;
+            if (head != null)
+                return Loaded() != null
+                    ? (head.TransformPoint(new Vector3(0f, .26f, .22f)), head.rotation * Quaternion.Euler(30f, 0f, 0f))
+                    : (head.TransformPoint(new Vector3(0f, .05f, .25f)), head.rotation * Quaternion.Euler(12f, 0f, 0f));
+            return Posted(camera);
+        }
+
+        private static (Vector3 Eye, Quaternion Look) Posted(Transform camera) => Loaded() != null
+            // From the game camera's lens, looking the way it points (forward and down).
+            ? (camera.TransformPoint(new Vector3(0f, Post + .26f, .22f)), camera.rotation * Quaternion.Euler(30f, 0f, 0f))
+            : (camera.TransformPoint(new Vector3(0f, 1.95f, .27f)), camera.rotation * Quaternion.Euler(12f, 0f, 0f));
+
+        private static Mesh Loaded() { Load(); return head; }
 
         internal static bool Working(Transform camera) => camera != null && camera.gameObject.activeInHierarchy && SiegePower.Has(SiegePower.Cameras);
+
+        // How far a camera sees someone, and how far either side of where it points.
+        internal const float Reach = 14f, HalfAngle = 42f;
+
+        /// <summary>
+        /// On the host: which working cameras have one of theirs in sight, and how many each, as "index:count,..." (empty
+        /// for none). Watching the monitors is no use while you're fighting, so this is what the HUD tells you instead.
+        /// "index:count:x:z:y" a camera, then the middle of those it sees (x and z to the metre, so it changes less often). Not those still waiting outside to come in.
+        /// </summary>
+        internal static string Spotting(IEnumerable<BotOwner> attackers)
+        {
+            if (Cameras.Count == 0) return "";
+            var bots = attackers.Where(b => b != null && !b.IsDead && b.GetPlayer != null && !SiegeDirector.Waiting.Contains(b)).ToList();
+            if (bots.Count == 0) return "";
+            int mask = LayerMask.GetMask("HighPolyCollider", "LowPolyCollider", "Terrain");
+            var parts = new List<string>();
+            for (int i = 0; i < Cameras.Count; i++)
+            {
+                if (!Working(Cameras[i])) continue;
+                var (eye, look) = View(Cameras[i]);
+                var seen = bots.Where(b => Sees(eye, look, b.Position, mask)).ToList();
+                if (seen.Count == 0) continue;
+                // Where they are (the middle of those it sees), so every screen can say which room and which way.
+                var mid = seen.Aggregate(Vector3.zero, (sum, b) => sum + b.Position) / seen.Count;
+                var inv = System.Globalization.CultureInfo.InvariantCulture;
+                parts.Add(i + ":" + seen.Count + ":" + mid.x.ToString("F0", inv) + ":" + mid.z.ToString("F0", inv) + ":" + mid.y.ToString("F1", inv));
+            }
+            return string.Join(",", parts);
+        }
+
+        /// <summary>Someone standing here is in a camera's sight: near enough, in front of its lens, nothing in between.</summary>
+        internal static bool Sees(Vector3 eye, Quaternion look, Vector3 feet, int mask)
+        {
+            Vector3 chest = feet + Vector3.up * 1.3f, to = chest - eye;
+            if (to.sqrMagnitude > Reach * Reach) return false;
+            Vector3 flatTo = new Vector3(to.x, 0f, to.z), flatLook = look * Vector3.forward;
+            flatLook.y = 0f;
+            if (Vector3.Angle(flatTo, flatLook) > HalfAngle) return false;
+            return !Physics.Linecast(eye, chest, mask, QueryTriggerInteraction.Ignore);
+        }
 
         /// <summary>A blast near one puts it out (in every game, as blasts are).</summary>
         internal static void Blasted(Vector3 at)
         {
-            foreach (var c in Cameras.Where(c => c != null && c.gameObject.activeInHierarchy && (c.position + Vector3.up * 1.9f - at).sqrMagnitude < 3.5f * 3.5f).ToList())
+            foreach (var c in Cameras.Where(c => c != null && c.gameObject.activeInHierarchy && (View(c).Eye - at).sqrMagnitude < 3.5f * 3.5f).ToList())
             {
                 c.gameObject.SetActive(false);
                 Plugin.Log.LogInfo($"[siege] A camera at {c.position:F1} is out.");
@@ -162,6 +393,25 @@ namespace HideoutSiege
         private static RenderTexture picture;
         private static int index;
         internal static bool Watching => eye != null;
+        // Shown on the tablet's screen, not over the whole of yours: the tablet draws the picture and closes it.
+        internal static bool Framed { get; private set; }
+        internal static Texture Picture => picture;
+        internal static Camera Eye => eye;
+        internal static int Index => index;
+
+        /// <summary>The next camera along (or back, under 0): put right as the picture's next placed.</summary>
+        internal static void Step(int by) => index += by;
+
+        // A camera to show next (one clicked on the tablet's map), whether the picture's up yet or not.
+        private static Transform wanted;
+
+        internal static void Want(Transform camera) => wanted = camera;
+
+        internal static void OpenFramed()
+        {
+            Open(false);
+            Framed = Watching;
+        }
         private static GUIStyle corner;
 
         // Watching because you're down and the others fight on: no stopping it by moving.
@@ -171,20 +421,27 @@ namespace HideoutSiege
 
         private static void Open(bool dead)
         {
+            if (eye != null) Close();
             spectating = dead;
             var working = Working();
-            if (working.Count == 0) { SiegeState.Notify(SiegeCctv.Cameras.Count == 0 ? "You've no cameras" : "No camera's working", 2.5f); return; }
-            index = 0;
+            if (working.Count == 0) { SiegeState.Notify(!SiegeLauncher.InSiege || SiegeCctv.Cameras.Count == 0 ? Loc.T("cam.none") : Loc.T("cam.noneWorking"), 2.5f); return; }
+            index = wanted != null ? Mathf.Max(0, working.IndexOf(wanted)) : 0;
+            wanted = null;
             if (picture == null) picture = new RenderTexture(960, 540, 24) { name = "Hideout Siege CCTV" };
             eye = new GameObject("Hideout Siege CCTV eye").AddComponent<Camera>();
             eye.targetTexture = picture;
             eye.fieldOfView = 78f;
             eye.nearClipPlane = .05f;
             if (Camera.main != null) eye.cullingMask = Camera.main.cullingMask;
+            eye.gameObject.AddComponent<SiegeCamModes.Boost>();
+            eye.gameObject.AddComponent<SiegeLean.SeeAll>();
             Place(working[0]);
         }
 
-        private static List<Transform> Working() => SiegeCctv.Cameras.Where(SiegeCctv.Working).ToList();
+        // In a siege, the cameras that work; in the hideout, the ones you've placed (to look round with, from Surveillance's monitors).
+        private static List<Transform> Working() => SiegeLauncher.InSiege ? SiegeCctv.Cameras.Where(SiegeCctv.Working).ToList() : SiegeMonitors.Placed();
+
+        private static bool InHideout => !SiegeLauncher.InSiege && Singleton<GameWorld>.Instance is HideoutGameWorld;
 
         private static void Place(Transform camera)
         {
@@ -196,240 +453,50 @@ namespace HideoutSiege
         {
             if (eye != null) Object.Destroy(eye.gameObject);
             eye = null;
+            Framed = false;
         }
 
         internal static void Update()
         {
             var me = Singleton<GameWorld>.Instance?.MainPlayer;
-            // In co-op, down while the others hold on: the cameras, for as long as the game keeps you here.
+            // In co-op, down while the others hold on: the cameras, for as long as the game keeps you here. (A client has the
+            // host with them; HadPeers is only ever set on the host, so a client who went down never got the cameras.)
             bool alive = me != null && me.HealthController != null && me.HealthController.IsAlive;
-            if (wasAlive && !alive && me != null && SiegeLauncher.InSiege && Net.HadPeers && SiegeDirector.Defenders().Any() && Working().Count > 0) Open(true);
+            if (wasAlive && !alive && me != null && SiegeLauncher.InSiege && (Net.HadPeers || Net.IsClient) && SiegeDirector.Defenders().Any() && Working().Count > 0) Open(true);
             wasAlive = alive || me == null;
             if (eye == null) return;
             var working = Working();
-            if (working.Count == 0 || me == null || (!alive && !spectating) || !SiegeLauncher.InSiege) { Close(); return; }
-            if (Input.GetKeyDown(KeyCode.Escape) || (!spectating && (Input.GetKeyDown(KeyCode.W) || Input.GetKeyDown(KeyCode.S)))) { Close(); return; }
-            if (Input.GetKeyDown(KeyCode.RightArrow) || Input.GetKeyDown(KeyCode.D)) index++;
-            if (Input.GetKeyDown(KeyCode.LeftArrow) || Input.GetKeyDown(KeyCode.A)) index--;
+            if (working.Count == 0 || me == null || (!alive && !spectating) || !(SiegeLauncher.InSiege || InHideout)) { Close(); return; }
+            if (!Framed && (Input.GetKeyDown(KeyCode.Escape) || (!spectating && (Input.GetKeyDown(KeyCode.W) || Input.GetKeyDown(KeyCode.S))))) { Close(); return; }
+            if (Input.GetKeyDown(KeyCode.RightArrow) || (!Framed && Input.GetKeyDown(KeyCode.D))) index++;
+            if (Input.GetKeyDown(KeyCode.LeftArrow) || (!Framed && Input.GetKeyDown(KeyCode.A))) index--;
+            if (Input.GetKeyDown(Plugin.CamModeKey.Value)) SiegeCamModes.Next();
+            if (wanted != null) { index = Mathf.Max(0, working.IndexOf(wanted)); wanted = null; }
             index = (index % working.Count + working.Count) % working.Count;
             Place(working[index]);
         }
 
         internal static void Draw()
         {
-            if (eye == null || Event.current.type != EventType.Repaint) return;
+            if (eye == null || Framed || Event.current.type != EventType.Repaint) return;
             if (corner == null) corner = SiegeUi.Style(TextAnchor.UpperLeft, true);
             float w = Screen.width, h = Screen.height, unit = h / 1080f;
             GUI.color = Color.white;
             GUI.DrawTexture(new Rect(0, 0, w, h), picture, ScaleMode.ScaleAndCrop);
+            SiegeCamModes.Overlay(new Rect(0, 0, w, h), unit, eye);
             SiegeUi.Fill(new Rect(0, 0, w, h), new Color(.1f, .15f, .12f, .25f));
-            GUI.DrawTextureWithTexCoords(new Rect(0, 0, w, h), SiegeUi.Lines, new Rect(0f, 0f, 1f, h / (Mathf.Max(2f, 3f * unit) * 2f)));
+            SiegeUi.ScanLines(new Rect(0, 0, w, h), unit);
             var ink = new Color(.85f, .95f, .85f, .9f);
-            SiegeUi.Text(new Rect(52 * unit, 40 * unit, w, 40 * unit), $"CAM {index + 1:00}", corner, 24 * unit, ink);
-            SiegeUi.Text(new Rect(52 * unit, h - 76 * unit, w, 40 * unit), spectating ? "YOU'RE DOWN: WATCHING THE OTHERS      LEFT / RIGHT  SWITCH" : "LEFT / RIGHT  SWITCH      MOVE  STOP WATCHING", corner, 16 * unit, ink);
+            SiegeUi.Text(new Rect(52 * unit, 40 * unit, w, 40 * unit), Loc.T("cam.number", (index + 1).ToString("00")), corner, 24 * unit, ink);
+            SiegeUi.Text(new Rect(52 * unit, h - 76 * unit, w, 40 * unit), spectating ? Loc.T("cam.keysDown", Plugin.CamModeKey.Value) : Loc.T("cam.keys", Plugin.CamModeKey.Value), corner, 16 * unit, ink);
+            if (SiegeCamModes.Any) SiegeUi.Text(new Rect(52 * unit, 76 * unit, w, 30 * unit), Loc.T("cam.mode", Plugin.CamModeKey.Value, SiegeCamModes.Name), corner, 16 * unit, ink);
         }
-    }
-
-    /// <summary>
-    /// Motion sensors (with the Security station's unlock): placed with Hideout Interiors, each marks anyone who moves within
-    /// 6 metres of it, with a beep. Checked by the host.
-    /// </summary>
-    internal static class SiegeSensors
-    {
-        internal const string DecorKey = "hideoutsiege.sensor";
-        internal const int Limit = 4;
-        private const float Range = 6f;
-        private static Mesh mesh;
-        private static Material look;
-        private static bool loaded;
-        private static readonly List<Transform> sensors = new List<Transform>();
-        private static readonly Dictionary<Transform, float> quietUntil = new Dictionary<Transform, float>();
-
-        internal static void Offer() => SiegeDecor.Offer(DecorKey, "Motion sensor", Limit, () => Look("Hideout Siege motion sensor (decor)"), "Other");
-
-        private static GameObject Look(string name)
-        {
-            if (!loaded)
-            {
-                loaded = true;
-                try { (mesh, look) = SiegeDecor.Model("sensor", false, 0f, .35f); }
-                catch (Exception e) { mesh = null; Plugin.Log.LogWarning("[siege] Couldn't load the motion sensor's model: " + e.Message); }
-            }
-            return SiegeDecor.Shape(name, mesh, look, new Vector3(.2f, .6f, .2f), new Color(.82f, .8f, .76f));
-        }
-
-        internal static void Arm()
-        {
-            sensors.Clear();
-            quietUntil.Clear();
-            var placed = SiegeDecor.Placed(DecorKey, Limit);
-            if (!HideoutCopy.Unlocked(SiegeUnlocks.MotionSensors)) { foreach (var s in placed) s.gameObject.SetActive(false); return; }
-            foreach (var s in placed) { foreach (var col in s.GetComponentsInChildren<Collider>(true)) col.enabled = false; sensors.Add(s); }
-        }
-
-        /// <summary>On the host, now and then: anyone of theirs moving by a sensor.</summary>
-        internal static void Check(IEnumerable<BotOwner> attackers)
-        {
-            if (sensors.Count == 0) return;
-            foreach (var s in sensors)
-            {
-                if (s == null || !s.gameObject.activeInHierarchy || (quietUntil.TryGetValue(s, out float q) && Time.time < q)) continue;
-                var bot = attackers.FirstOrDefault(b => b != null && !b.IsDead && !SiegeDirector.Waiting.Contains(b) && (b.Position - s.position).sqrMagnitude < Range * Range
-                    && b.GetPlayer != null && b.GetPlayer.Velocity.sqrMagnitude > .2f);
-                if (bot == null) continue;
-                quietUntil[s] = Time.time + 5f;
-                SiegeSounds.Play("beep");
-                SiegeMarkers.Breach(bot.Position, "MOTION");
-            }
-        }
-    }
-
-    /// <summary>
-    /// Security shutters (with the Security station's unlock): a steel shutter you place in a doorway with Hideout Interiors.
-    /// Open, they're rolled up out of the way; closed, nothing gets through, and they blow it like a barricade. Opened and
-    /// closed at it, or all at once from the Security station's console, while there's power for them.
-    /// </summary>
-    internal static class SiegeShutters
-    {
-        internal const string DecorKey = "hideoutsiege.shutter";
-        internal const int Limit = 3;
-        private const float DoorWidth = 1.4f, DoorHeight = 2.0f, Rolls = 1.6f;
-        private static Mesh frameMesh, doorMesh;
-        private static Material look;
-        private static bool loaded;
-        internal static readonly List<Transform> All = new List<Transform>();
-        private static readonly Dictionary<Transform, float> shown = new Dictionary<Transform, float>();
-
-        internal sealed class Mark : MonoBehaviour { internal bool Closed; }
-
-        internal static void Offer() => SiegeDecor.Offer(DecorKey, "Security shutter", Limit, () => Look("Hideout Siege security shutter (decor)"), "Other");
-
-        private static GameObject Look(string name)
-        {
-            if (!loaded)
-            {
-                loaded = true;
-                try
-                {
-                    (frameMesh, look) = SiegeDecor.Model("shutter_frame", false, .6f, .3f);
-                    (doorMesh, _) = SiegeDecor.Model("shutter_door", false, .6f, .3f);
-                }
-                catch (Exception e) { frameMesh = doorMesh = null; Plugin.Log.LogWarning("[siege] Couldn't load the shutter's model: " + e.Message); }
-            }
-            var root = SiegeDecor.Shape(name, frameMesh, look, new Vector3(1.5f, 2.3f, .3f), new Color(.52f, .53f, .53f));
-            if (doorMesh != null)
-            {
-                var door = new GameObject("door");
-                door.transform.SetParent(root.transform, false);
-                door.AddComponent<MeshFilter>().sharedMesh = doorMesh;
-                door.AddComponent<MeshRenderer>().sharedMaterial = look;
-            }
-            return root;
-        }
-
-        internal static void Reset()
-        {
-            All.Clear();
-            shown.Clear();
-        }
-
-        /// <summary>Whether this defence is a shutter rolled up: not in anyone's way.</summary>
-        internal static bool IsOpen(Transform b) => b != null && b.GetComponent<Mark>() is Mark m && !m.Closed;
-
-        internal static void Arm()
-        {
-            All.Clear();
-            var placed = SiegeDecor.Placed(DecorKey, Limit);
-            if (!HideoutCopy.Unlocked(SiegeUnlocks.Shutters)) { foreach (var s in placed) s.gameObject.SetActive(false); if (placed.Count > 0) Plugin.Log.LogInfo("[siege] Your shutters aren't fitted: build them at the Security station."); return; }
-            foreach (var s in placed)
-            {
-                if (s.GetComponent<Mark>() != null) continue;
-                foreach (var c in s.GetComponentsInChildren<Collider>(true)) c.enabled = false;
-                // The parts that only stand while it's down: they're the door's.
-                var door = s.Find("door") ?? s;
-                var closed = new GameObject("Hideout Siege shutter closed").transform;
-                closed.SetParent(s, false);
-                SiegeDecor.Solid(closed, new Vector3(0f, DoorHeight / 2f, 0f), new Vector3(DoorWidth, DoorHeight, .1f));
-                SiegeDefences.BulletBox(closed, new Vector3(0f, DoorHeight / 2f, 0f), new Vector3(DoorWidth, DoorHeight, .05f), MaterialType.MetalThin);
-                SiegeDecor.Block(closed.gameObject, new Vector3(0f, DoorHeight / 2f, 0f), new Vector3(DoorWidth + .1f, DoorHeight, .4f));
-                var zone = new GameObject("Hideout Siege shutter switch") { layer = LayerMask.NameToLayer("Interactive") };
-                zone.transform.SetParent(s, false);
-                zone.transform.localPosition = new Vector3(.85f, 1.2f, .3f);
-                var box = zone.AddComponent<BoxCollider>();
-                box.isTrigger = true;
-                box.size = new Vector3(.4f, .5f, .6f);
-                zone.AddComponent<SiegeShutterSwitch>().Shutter = s;
-                s.gameObject.AddComponent<Mark>();
-                SiegeDecor.Blocks(s);
-                All.Add(s);
-                Show(s, false, true);
-            }
-            if (All.Count > 0) { Physics.SyncTransforms(); Plugin.Log.LogInfo($"[siege] {All.Count} security shutters, rolled up."); }
-        }
-
-        // The door down or up, and with it what stops them.
-        private static void Show(Transform s, bool closed, bool now)
-        {
-            var mark = s.GetComponent<Mark>();
-            if (mark != null) mark.Closed = closed;
-            var stops = s.Find("Hideout Siege shutter closed");
-            if (stops != null) stops.gameObject.SetActive(closed);
-            if (now) shown[s] = closed ? 0f : 1f;
-            Physics.SyncTransforms();
-        }
-
-        /// <summary>Every frame in every game: each as the host says ("shutters" = one 0 or 1 for each), rolling smoothly.</summary>
-        internal static void Update()
-        {
-            if (All.Count == 0) return;
-            string state = SiegeState.Get("shutters");
-            for (int i = 0; i < All.Count; i++)
-            {
-                var s = All[i];
-                if (s == null || !s.gameObject.activeInHierarchy) continue;
-                bool closed = i < state.Length && state[i] == '1';
-                var mark = s.GetComponent<Mark>();
-                if (mark != null && mark.Closed != closed) { Show(s, closed, false); SiegeSounds.Play("powerdown"); SiegePush.NotShutOut(); }
-                // 0 down, 1 rolled up.
-                shown.TryGetValue(s, out float at);
-                float want = closed ? 0f : 1f;
-                at = Mathf.MoveTowards(at, want, Time.deltaTime / 1.5f);
-                shown[s] = at;
-                var door = s.Find("door");
-                if (door != null)
-                {
-                    door.localPosition = new Vector3(0f, at * Rolls, 0f);
-                    door.localScale = new Vector3(1f, Mathf.Lerp(1f, .12f, at), 1f);
-                }
-            }
-        }
-
-        /// <summary>On the host: this one (or all of them, -1) up or down.</summary>
-        internal static void Set(int index, bool? closed)
-        {
-            if (!SiegePower.Has(SiegePower.Shutters)) { SiegeState.Notify("No power for the shutters", 2.5f); return; }
-            var state = SiegeState.Get("shutters").PadRight(All.Count, '0').ToCharArray();
-            for (int i = 0; i < All.Count; i++)
-                if (index < 0 || i == index) state[i] = (closed ?? state[i] != '1') ? '1' : '0';
-            SiegeState.Set("shutters", new string(state));
-            Net.Broadcast();
-        }
-
-        internal static int IndexOf(Transform s) => All.IndexOf(s);
-
-        internal static bool AnyClosed => SiegeState.Get("shutters").Contains('1');
-    }
-
-    /// <summary>The switch on a shutter.</summary>
-    internal sealed class SiegeShutterSwitch : InteractableObject
-    {
-        internal Transform Shutter;
     }
 
     /// <summary>
     /// The emergency battery (with the Security station's unlock). Once the generator's off (switched off, tripped, or cut),
-    /// it runs two of your systems for 5 minutes: the lights, the cameras, the shutters, the mounted gun. Chosen at the
-    /// Security station's console; lights and the mounted gun to start with. With the generator on, everything has power.
+    /// it runs two of your systems for 5 minutes: the lights, the cameras, the shutters, the sentries. Chosen at the
+    /// Security station's console; lights and cameras to start with. With the generator on, everything has power.
     /// </summary>
     internal static class SiegePower
     {
@@ -441,25 +508,38 @@ namespace HideoutSiege
 
         internal static void Reset() => drained = 0f;
 
-        // "battery" = "seconds left|chosen,chosen", as the host says.
-        private static string[] Chosen()
+        // "battery" = "seconds left|chosen,chosen", as the host says. Read again only when it changes: what has power is asked
+        // every frame by each sentry, the cameras and the lights.
+        private static string batteryRead;
+        private static string[] chosenRead = { Lights, Cameras };
+        private static float? leftRead;
+
+        private static void ReadBattery()
         {
             string said = SiegeState.Get("battery");
+            if (ReferenceEquals(said, batteryRead) || said == batteryRead) return;
+            batteryRead = said;
             int bar = said.IndexOf('|');
-            return bar < 0 ? new[] { Lights, Gun } : said.Substring(bar + 1).Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+            chosenRead = bar < 0 ? new[] { Lights, Cameras } : said.Substring(bar + 1).Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+            leftRead = bar > 0 && float.TryParse(said.Substring(0, bar), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float s) ? s : (float?)null;
+        }
+
+        private static string[] Chosen()
+        {
+            ReadBattery();
+            return chosenRead;
         }
 
         internal static float Left
         {
             get
             {
-                string said = SiegeState.Get("battery");
-                int bar = said.IndexOf('|');
-                return bar > 0 && float.TryParse(said.Substring(0, bar), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float s) ? s : Fitted ? Capacity : 0f;
+                ReadBattery();
+                return leftRead ?? (Fitted ? Capacity : 0f);
             }
         }
 
-        internal static bool IsChosen(string system) => Chosen().Contains(system);
+        internal static bool IsChosen(string system) => Array.IndexOf(Chosen(), system) >= 0;
 
         internal static bool OnBattery => SiegeGenerator.Off && Fitted && Left > 0f;
 
@@ -498,7 +578,7 @@ namespace HideoutSiege
                 {
                     nextSay = Time.time + 5f;
                     Publish(Chosen().ToList());
-                    if (drained >= Capacity) { SiegeState.Announce("THE BATTERY'S FLAT", 3f); Net.Broadcast(); }
+                    if (drained >= Capacity) { SiegeState.Announce(Loc.K("banner.batteryFlat"), 3f); Net.Broadcast(); }
                 }
             }
             bool lit = !SiegeGenerator.Off || (OnBattery && IsChosen(Lights));
@@ -518,18 +598,18 @@ namespace HideoutSiege
             var actions = new List<EFT.UI.InteractionAction>();
             void Act(string name, Action action, bool disabled = false) => actions.Add(new EFT.UI.InteractionAction { Name = name, Disabled = disabled, Action = () => { action(); owner.Player.UpdateInteractionCast(); } });
             if (HideoutCopy.Unlocked(SiegeUnlocks.Cctv))
-                Act(SiegeCctv.Cameras.Count == 0 ? "Watch the cameras (you've none placed)" : SiegePower.Has(SiegePower.Cameras) ? "Watch the cameras" : "Watch the cameras (no power)", SiegeCctvView.Open,
+                Act(SiegeCctv.Cameras.Count == 0 ? Loc.T("console.camerasNone") : SiegePower.Has(SiegePower.Cameras) ? Loc.T("console.cameras") : Loc.T("console.camerasNoPower"), SiegeCctvView.Open,
                     SiegeCctv.Cameras.Count == 0 || !SiegePower.Has(SiegePower.Cameras));
             if (SiegeShutters.All.Count > 0)
             {
                 bool any = SiegeShutters.AnyClosed;
-                Act(any ? "Roll up every shutter" : "Bring down every shutter", () => Net.Act(any ? "shutters:open" : "shutters:close"), !SiegePower.Has(SiegePower.Shutters));
+                Act(any ? Loc.T("console.shuttersUp") : Loc.T("console.shuttersDown"), () => Net.Act(any ? "shutters:open" : "shutters:close"), !SiegePower.Has(SiegePower.Shutters));
             }
             if (SiegePower.Fitted)
             {
-                foreach (var (system, name) in new[] { (SiegePower.Lights, "lights"), (SiegePower.Cameras, "cameras"), (SiegePower.Shutters, "shutters"), (SiegePower.Gun, "mounted gun") })
-                    Act($"Battery runs the {name}: {(SiegePower.IsChosen(system) ? "yes" : "no")}", () => Net.Act("battery:" + system));
-                actions.Add(new EFT.UI.InteractionAction { Name = $"Battery: {SiegeUi.Clock(SiegePower.Left)} left{(SiegePower.OnBattery ? ", running" : "")}", Disabled = true, Action = () => { } });
+                foreach (var (system, name) in new[] { (SiegePower.Lights, "power.lights"), (SiegePower.Cameras, "power.cameras"), (SiegePower.Shutters, "power.shutters"), (SiegePower.Gun, "power.gun") })
+                    Act(Loc.T(SiegePower.IsChosen(system) ? "console.batteryRuns" : "console.batteryDoesnt", Loc.T(name)), () => Net.Act("battery:" + system));
+                actions.Add(new EFT.UI.InteractionAction { Name = Loc.T(SiegePower.OnBattery ? "console.batteryRunning" : "console.batteryLeft", SiegeUi.Clock(SiegePower.Left)), Disabled = true, Action = () => { } });
             }
             if (actions.Count == 0) return null;
             return new EFT.UI.AvailableInteractionState { Actions = actions };
@@ -546,7 +626,7 @@ namespace HideoutSiege
                 {
                     new EFT.UI.InteractionAction
                     {
-                        Name = (closed ? "Roll up the shutter" : "Bring down the shutter") + (power ? "" : " (no power)"),
+                        Name = Loc.T(closed ? (power ? "console.shutterUp" : "console.shutterUpNoPower") : power ? "console.shutterDown" : "console.shutterDownNoPower"),
                         Disabled = !power || index < 0,
                         Action = () => { Net.Act("shutter:" + index); owner.Player.UpdateInteractionCast(); },
                     },

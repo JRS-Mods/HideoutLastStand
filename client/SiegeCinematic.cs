@@ -218,7 +218,8 @@ namespace HideoutSiege
         [HarmonyPrefix]
         private static bool Prefix(ref float[] axes)
         {
-            if (!SiegeCinematic.Active) return true;
+            // The tablet's up, and the mouse is on it: it's not looking round.
+            if (!SiegeCinematic.Active && !SiegeTablet.Open) return true;
             if (axes != null) for (int i = 0; i < axes.Length; i++) axes[i] = 0f;
             return false;
         }
@@ -232,7 +233,8 @@ namespace HideoutSiege
         {
             // And once you're on your way out: Fika's already let go of your player's networking, so opening the
             // inventory and moving things then throws partway through.
-            if (!SiegeCinematic.Active && !SiegeExit.Closing) return true;
+            // Nor while the tablet's up: a click on it isn't a shot, and Escape puts it away rather than opening the menu.
+            if (!SiegeCinematic.Active && !SiegeExit.Closing && !SiegeTablet.Open) return true;
             __result = EFT.InputSystem.InputNode.ETranslateResult.Block;
             return false;
         }

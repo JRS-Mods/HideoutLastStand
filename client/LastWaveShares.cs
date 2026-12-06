@@ -29,12 +29,12 @@ namespace HideoutSiege
 
         internal static void Bind(ConfigFile config)
         {
-            Add(config, BlackDivision, "Black Division (%)", 20, "Black Division (Raiders and Rogues without that mod). They're stronger than any boss, so they only come once your defences reach 50%.");
+            Add(config, BlackDivision, "Black Division (%)", 20, Loc.T("cfg.share.blackDivision.desc"));
             foreach (var pack in DefenceRating.Bosses)
             {
                 string name = CultureInfo.InvariantCulture.TextInfo.ToTitleCase(pack.Name.ToLowerInvariant());
-                string from = pack.FromTier <= 1 ? "at any defence level" : $"once your defences reach {(pack.FromTier - 1) * 25}%";
-                Add(config, pack.Name, name + " (%)", 10, $"{name} and his people. He comes {from}.");
+                string from = pack.FromTier <= 1 ? Loc.T("cfg.share.any") : Loc.T("cfg.share.from", (pack.FromTier - 1) * 25);
+                Add(config, pack.Name, name + " (%)", 10, Loc.T("cfg.share.boss.desc", Title(pack.Name), from));
             }
 
             foreach (var share in shares) share.Weight = Math.Max(0, share.Entry.Value);
@@ -50,11 +50,17 @@ namespace HideoutSiege
 
         private static void Add(ConfigFile config, string key, string label, int byDefault, string who)
         {
-            var entry = config.Bind("Last wave", label, byDefault, new ConfigDescription(
-                $"{who} The chance he's the last wave. All the sliders here add up to 100: move one and the others make room, keeping their sizes next to each other. " +
-                "If someone can't come yet at your defence level, his share is split among those who can. 0 means never. The host's setting counts.",
-                new AcceptableValueRange<int>(0, 100)));
+            // The name in the settings file stays as it was; what the panel shows is in the game's language.
+            var entry = config.Bind("Last wave", label, byDefault, new ConfigDescription(who + " " + Loc.T("cfg.share.desc"), new AcceptableValueRange<int>(0, 100),
+                new ConfigurationManagerAttributes { DispName = Loc.T("cfg.share", Title(key)), Category = Loc.T("cfg.section.last_wave"), IsAdvanced = true }));
             shares.Add(new Share { Key = key, Default = byDefault, Entry = entry });
+        }
+
+        // "RESHALA" as "Reshala", in the game's language.
+        private static string Title(string who)
+        {
+            string said = Loc.Show(Loc.Who(who));
+            return CultureInfo.CurrentCulture.TextInfo.ToTitleCase(said.ToLower(CultureInfo.CurrentCulture));
         }
 
         /// <summary>A slider's value (by a boss's name in the wave list, or <see cref="BlackDivision"/>), 0 to 100.</summary>

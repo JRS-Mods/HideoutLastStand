@@ -64,22 +64,16 @@ public sealed class SiegeLocation(LocationTable locations, LocaleTable locales, 
 
         b.Events = new LocationEvents();
         slot.Base = b;
-        if (locales.Global.TryGetValue("en", out var english))
-            english.AddTransformer(text =>
-            {
-                if (text == null) return text;
-                text[$"{b.IdField} Name"] = "Your Hideout";
-                text[$"{b.IdField} Description"] = "Your hideout is under attack. Hold it.";
-                return text;
-            });
-        // Each player's stash box in the siege, in every language: nobody has one of these otherwise.
-        foreach (var table in locales.Global.Values)
+        // The siege's map and each player's stash box in it, in every language (English where the mod has no words for one).
+        foreach (var (language, table) in locales.Global)
             table.AddTransformer(text =>
             {
                 if (text == null) return text;
-                text[$"{SiegeIds.StashBoxTemplate} Name"] = "Stash";
-                text[$"{SiegeIds.StashBoxTemplate} ShortName"] = "Stash";
-                text[$"{SiegeIds.StashBoxTemplate} Description"] = "Your stash box for this siege. Whatever you put in here is in your real stash afterwards, if the hideout holds.";
+                text[$"{b.IdField} Name"] = SiegeLang.In(language, "location.name");
+                text[$"{b.IdField} Description"] = SiegeLang.In(language, "location.description");
+                text[$"{SiegeIds.StashBoxTemplate} Name"] = SiegeLang.In(language, "stashBox.name");
+                text[$"{SiegeIds.StashBoxTemplate} ShortName"] = SiegeLang.In(language, "stashBox.name");
+                text[$"{SiegeIds.StashBoxTemplate} Description"] = SiegeLang.In(language, "stashBox.description");
                 return text;
             });
         string key = SiegeIds.LocationId.ToLowerInvariant();
@@ -91,9 +85,10 @@ public sealed class SiegeLocation(LocationTable locations, LocaleTable locales, 
             if (side.TryGetValue("factory4_day", out var brains)) side[key] = brains;
         config.LooseLootMultiplier[key] = 0;
         config.StaticLootMultiplier[key] = 0;
-        slot.LooseLoot = new LazyLoad<LooseLoot>(() => new LooseLoot { Spawnpoints = [], SpawnpointsForced = [], SpawnpointCount = new SpawnpointCount { Mean = 1, Std = .1 } });
-        slot.StaticLoot = new LazyLoad<Dictionary<SPTarkov.Server.Core.Models.Common.MongoId, StaticLootDetails>>(() => []);
-        slot.StaticContainers = new LazyLoad<StaticContainerDetails>(() => new StaticContainerDetails { StaticWeapons = [], StaticContainers = [], StaticForced = [] });
+        // Not cached: a fresh empty one each time it's read, as SPT's older constructor did.
+        slot.LooseLoot = new LazyLoad<LooseLoot>(() => new LooseLoot { Spawnpoints = [], SpawnpointsForced = [], SpawnpointCount = new SpawnpointCount { Mean = 1, Std = .1 } }, cacheValue: false);
+        slot.StaticLoot = new LazyLoad<Dictionary<SPTarkov.Server.Core.Models.Common.MongoId, StaticLootDetails>>(() => [], cacheValue: false);
+        slot.StaticContainers = new LazyLoad<StaticContainerDetails>(() => new StaticContainerDetails { StaticWeapons = [], StaticContainers = [], StaticForced = [] }, cacheValue: false);
         slot.StaticAmmo = [];
         slot.AllExtracts = [];
         logger.Info("Hideout Last Stand: the hideout is ready to be attacked.");

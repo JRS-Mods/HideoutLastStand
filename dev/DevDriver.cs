@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using BepInEx;
 using BepInEx.Logging;
@@ -27,17 +28,22 @@ namespace HideoutSiege.Dev
         private void Awake()
         {
             if (int.TryParse(Environment.GetEnvironmentVariable("SIEGE_ROLL"), out int roll)) HideoutCopy.NextRoll = roll;
+            SiegeEvents.TestForce = Environment.GetEnvironmentVariable("SIEGE_EVENT");
             // SIEGE_WAVES: every wave of the siege, in order ("RESHALA,2 smugglers + 2 rogues,KILLA,bd").
             string forcedWaves = Environment.GetEnvironmentVariable("SIEGE_WAVES");
             if (!string.IsNullOrEmpty(forcedWaves)) DefenceRating.ForceWaves = forcedWaves.Split(',');
             // SIEGE_BOSSHEALTH: a boss's health as with more players (1.5 = two of you).
             if (float.TryParse(Environment.GetEnvironmentVariable("SIEGE_BOSSHEALTH"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float bossHealth)) SiegeDirector.BossHealthForTest = bossHealth;
             Log = Logger;
+            // SIEGE_ROOMSHOTS: the monitors draw their picture wherever you stand, so a picture of one shows it. SIEGE_RADIO: the radio's on you.
+            if (Environment.GetEnvironmentVariable("SIEGE_ROOMSHOTS") != null) SiegeMonitors.TestNear = true;
+            if (Environment.GetEnvironmentVariable("SIEGE_RADIO") != null) SiegeRadio.TestCarry = true;
             shots = Path.Combine(Path.GetDirectoryName(Info.Location), IsCoopClient ? "shots_client" : "shots");
             Directory.CreateDirectory(shots);
             // Testing only: the installed Fika server is older than the client wants, which would close the game.
             var check = AccessTools.Method("Fika.Core.FikaPlugin:VerifyServerVersion");
             if (check != null) new Harmony("jrs.hideoutsiege.dev").Patch(check, new HarmonyMethod(typeof(DevDriver), nameof(Skip)));
+            new Harmony("jrs.hideoutsiege.dev.count").CreateClassProcessor(typeof(CountUpdates)).Patch();
             if (Environment.GetEnvironmentVariable("SIEGE_HITCHES") != null) TimeSuspects();
             if (WalkLog || Environment.GetEnvironmentVariable("SIEGE_SNAPS") != null)
             {
@@ -61,6 +67,23 @@ namespace HideoutSiege.Dev
                 Plugin.LootTime.Value = 12f;
                 Plugin.PrepTime.Value = Environment.GetEnvironmentVariable("SIEGE_TAKE") != null ? 30f : 14f;
             }
+            // SIEGE_PERF: the measurements of Perf.cs (a long preparation time for them).
+            Perf.Setup();
+            // SIEGE_BENCH: the frame rate, measured the same way each run (Bench.cs).
+            Bench.Setup();
+            // SIEGE_RECORD=<ffmpeg.exe>: the game films itself (SIEGE_RECORD_DIR, else rec/ beside the driver), named after its folder.
+            string ffmpeg = Environment.GetEnvironmentVariable("SIEGE_RECORD");
+            if (!string.IsNullOrEmpty(ffmpeg))
+                Recorder.Begin(gameObject, ffmpeg, Environment.GetEnvironmentVariable("SIEGE_RECORD_DIR") ?? Path.Combine(Path.GetDirectoryName(Info.Location), "rec"),
+                    Path.GetFileName(BepInEx.Paths.GameRootPath.TrimEnd(Path.DirectorySeparatorChar, '/')) + "_" + DateTime.Now.ToString("HHmmss"));
+            // SIEGE_ALWAYS: every chance of the attackers' tactics and the objectives comes up (for filming them).
+            // With the siege's own switches on whatever the settings file says (the player's own has reinforcements off).
+            if (Environment.GetEnvironmentVariable("SIEGE_ALWAYS") != null)
+            {
+                SiegeDirector.TestAlways = true;
+                Plugin.Reinforcements.Value = Plugin.SiegeEvents.Value = Plugin.SmarterAttackers.Value = Plugin.Objectives.Value = true;
+            }
+            Tours.Listen();
             Logger.LogInfo("Test driver running.");
         }
 
@@ -119,7 +142,6 @@ namespace HideoutSiege.Dev
             Add("siege CheckDoors", AccessTools.Method(typeof(SiegeDirector), "CheckDoors"));
             Add("siege CheckStuck", AccessTools.Method(typeof(SiegeDirector), "CheckStuck"));
             Add("siege Retarget", AccessTools.Method(typeof(SiegeDirector), "Retarget"));
-            Add("siege turret", AccessTools.Method(typeof(SiegeTurret), "Update"));
             Add("Hideout+ Update", ByName("HideoutExtensions.Plugin", "Update"));
             Add("Interiors Update", ByName("HideoutInteriors.Plugin", "Update"));
             Add("K9 Update", ByName("K9Companion.Plugin", "Update"));
@@ -164,6 +186,14 @@ namespace HideoutSiege.Dev
                     catch (Exception) { }
                 }
             }
+            // This mod's own static parts (each Update, Draw, Tick that Plugin.Update and OnGUI call), one by one.
+            foreach (var t in AccessTools.GetTypesFromAssembly(typeof(Plugin).Assembly))
+            {
+                if (t == null || t.IsGenericTypeDefinition || t.ContainsGenericParameters || t.IsInterface) continue;
+                foreach (var m in t.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                    if ((m.Name == "Update" || m.Name == "Draw" || m.Name == "Tick" || m.Name == "LateUpdate") && !m.IsGenericMethodDefinition && !labels.ContainsKey(m))
+                        Add($"siege:{t.Name}.{m.Name}", m);
+            }
             Logger.LogInfo($"[timing] timing {labels.Count} methods.");
         }
 
@@ -175,6 +205,28 @@ namespace HideoutSiege.Dev
             double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - __state) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             spent.TryGetValue(label, out double sofar);
             spent[label] = sofar + ms;
+            window.TryGetValue(label, out double all);
+            window[label] = all + ms;
+        }
+
+        // Every 30 s, wherever the game is (menu, hideout, raid): what took the most time per frame on average, and the frame time.
+        private static readonly System.Collections.Generic.Dictionary<string, double> window = new System.Collections.Generic.Dictionary<string, double>();
+        private static int windowFrames;
+        private static float windowStart = -1f, windowWorst;
+
+        private void ReportAverages()
+        {
+            if (labels.Count == 0) return;
+            windowFrames++;
+            windowWorst = Mathf.Max(windowWorst, Time.unscaledDeltaTime * 1000f);
+            if (windowStart < 0f) windowStart = Time.realtimeSinceStartup;
+            float secs = Time.realtimeSinceStartup - windowStart;
+            if (secs < 30f) return;
+            var world = Singleton<GameWorld>.Instance;
+            string where = world == null ? "menu" : world is HideoutGameWorld ? "hideout" : SiegeLauncher.InSiege ? "siege " + SiegeState.Phase : "raid";
+            var top = System.Linq.Enumerable.Take(System.Linq.Enumerable.OrderByDescending(window, p => p.Value), 10);
+            Logger.LogInfo($"[timing] avg {where}: {windowFrames / secs:F0} fps, worst {windowWorst:F0} ms; per frame: {string.Join(", ", System.Linq.Enumerable.Select(top, p => $"{p.Key} {p.Value / windowFrames:F2}"))} ms | GC0 {GC.CollectionCount(0)}");
+            window.Clear(); windowFrames = 0; windowStart = Time.realtimeSinceStartup; windowWorst = 0f;
         }
 
         // This runs last in each frame's Update, so a slow frame's work is split between what was counted before the last
@@ -432,9 +484,485 @@ namespace HideoutSiege.Dev
             catch (Exception e) { Logger.LogWarning("[snap] " + e.Message); }
         }
 
+        // SIEGE_TABLET: once a raid's going, the tablet's brought up on each of its pages in turn and pictured, the map zoomed
+        // in, then put away again. In a siege it waits for the fight to start.
+        private bool touring, toured;
+        private float raidSeenAt = -1f;
+
+        // SIEGE_ROOMSHOTS: once the first preparation's on, a picture of each of the siege's rooms from its doorway end, of
+        // the first shutter, and of the sentry.
+        private bool roomsShot;
+
+        private void RoomShots()
+        {
+            if (roomsShot || Environment.GetEnvironmentVariable("SIEGE_ROOMSHOTS") == null || !SiegeLauncher.InSiege || SiegeState.Phase != SiegePhase.Prep || SiegeCinematic.Active) return;
+            roomsShot = true;
+            foreach (var (area, name) in new[] { (SiegeAreas.Surveillance, "surveillance"), (SiegeAreas.Barracks, "barracks") })
+            {
+                var room = SiegeAreas.Room(area);
+                if (room == null) { Logger.LogInfo("[test] No " + name + " room in this siege."); continue; }
+                var (root, size) = room.Value;
+                Vector3 centre = root.TransformPoint(new Vector3(size.x / 2f, 1.1f, size.z / 2f));
+                Vector3 corner = root.TransformPoint(new Vector3(.4f, 1.8f, .4f));
+                Vector3 other = root.TransformPoint(new Vector3(size.x - .4f, 1.8f, size.z - .4f));
+                Snap(corner, centre, "room_" + name + "_a.png");
+                Snap(other, centre, "room_" + name + "_b.png");
+            }
+            if (SiegeShutters.All.Count > 0 && SiegeShutters.All[0] != null)
+            {
+                var sh = SiegeShutters.All[0];
+                Snap(sh.position + sh.forward * 2.5f + Vector3.up * 1.6f, sh.position + Vector3.up * 1.1f, "shutter_0.png");
+            }
+            // A security monitor, as a console and with the cameras' picture on its screen.
+            var monitor = SiegeDecor.Raw(SiegeMonitors.DeskKey).Concat(SiegeDecor.Raw(SiegeMonitors.WallKey)).FirstOrDefault(m => m != null);
+            Logger.LogInfo($"[test] Security monitor: {(monitor != null ? "at " + monitor.position + ", console " + (monitor.Find("Hideout Siege monitor desk") != null) : "none placed")}.");
+            if (monitor != null) Snap(monitor.position + monitor.forward * 1.4f + Vector3.up * 1.1f, monitor.position + Vector3.up * .5f, "monitor.png");
+            var gun = GameObject.Find("Hideout Siege sentry 1");
+            if (gun != null) Snap(gun.transform.position + new Vector3(2f, 1.2f, 2f), gun.transform.position, "sentry.png");
+            Logger.LogInfo("[test] Pictured the siege's rooms.");
+        }
+
+        // SIEGE_HIDEOUTONLY: straight into the hideout from the menu, then pictures of the overview and of each of the siege's
+        // areas selected, and what the hideout made of them.
+        private bool areasStarted;
+
+        private void AreasTour()
+        {
+            if (areasStarted || Environment.GetEnvironmentVariable("SIEGE_HIDEOUTONLY") == null || !SiegeLauncher.MenuReady) return;
+            areasStarted = true;
+            StartCoroutine(Areas());
+        }
+
+        // SIEGE_SHARED=1: presses SHARED HIDEOUT at the menu, waits for the hideout, logs who's in it and what the player's profile says,
+        // walks a few metres, takes a picture, and goes back out. SIEGE_SHARED=invade does the same and then has the shared hideout
+        // invaded and defends it (the rest as for any siege: SIEGE_FAST and so on).
+        private bool sharedStarted;
+
+        private void SharedTour()
+        {
+            if (sharedStarted || Environment.GetEnvironmentVariable("SIEGE_SHARED") == null || !SiegeLauncher.MenuReady) return;
+            sharedStarted = true;
+            StartCoroutine(Shared());
+        }
+
+        private System.Collections.IEnumerator Shared()
+        {
+            yield return new WaitForSecondsRealtime(6f);
+            // SIEGE_SHARED_AFTER=<seconds>: not pressed until someone else has started the shared hideout (asked every 5 s), or that
+            // long has gone by. For the game that's not to be asked how it starts.
+            if (float.TryParse(Environment.GetEnvironmentVariable("SIEGE_SHARED_AFTER") ?? "", out float pressAfter) && pressAfter > 0f)
+            {
+                float since = Time.realtimeSinceStartup;
+                Logger.LogInfo($"[test] Waiting up to {pressAfter:F0} s for someone else to start the shared hideout.");
+                while (Time.realtimeSinceStartup - since < pressAfter)
+                {
+                    var asking = System.Threading.Tasks.Task.Run(SharedStart.Fetch);
+                    while (!asking.IsCompleted) yield return null;
+                    if (asking.Result != null && !asking.Result.Fresh)
+                    {
+                        Logger.LogInfo($"[test] {asking.Result.By} has started the shared hideout ({(string.IsNullOrEmpty(asking.Result.From) ? "from scratch" : "a copy of " + asking.Result.From + "'s")}), after {Time.realtimeSinceStartup - since:F0} s.");
+                        break;
+                    }
+                    yield return new WaitForSecondsRealtime(5f);
+                }
+            }
+            // The menu with our button under HIDEOUT, before it's pressed.
+            ScreenCapture.CaptureScreenshot(Path.Combine(shots, "shared_menu.png"));
+            yield return new WaitForSecondsRealtime(1f);
+            // SIEGE_MENU_INVADED=1: your own hideout invaded too, and the menu pictured with its DEFEND and DECLINE.
+            if (Environment.GetEnvironmentVariable("SIEGE_MENU_INVADED") != null)
+            {
+                SiegeBackend.Trigger();
+                yield return new WaitForSecondsRealtime(1f);
+                MenuAlert.Refresh();
+                yield return new WaitForSecondsRealtime(5f);
+                ScreenCapture.CaptureScreenshot(Path.Combine(shots, "shared_menu_invaded.png"));
+                Logger.LogInfo("[test] The menu with your own hideout invaded: pictured it.");
+                yield return new WaitForSecondsRealtime(1f);
+            }
+            Logger.LogInfo("[test] Pressing SHARED HIDEOUT.");
+            SharedHideout.Press();
+            // The first time on this server it asks how the shared hideout starts. SIEGE_SHARED_FROM: "me" (the default), "scratch",
+            // or a player's name or profile id. Pictures of the question, and of its list open.
+            float chooser = Time.realtimeSinceStartup;
+            while (!SharedStart.Open && !SharedHideout.In && Time.realtimeSinceStartup - chooser < 15f) yield return new WaitForSecondsRealtime(.5f);
+            if (SharedStart.Open)
+            {
+                yield return new WaitForSecondsRealtime(1.5f);
+                ScreenCapture.CaptureScreenshot(Path.Combine(shots, "shared_start.png"));
+                yield return new WaitForSecondsRealtime(1f);
+                SharedStart.ListForTest(true);
+                yield return new WaitForSecondsRealtime(1f);
+                ScreenCapture.CaptureScreenshot(Path.Combine(shots, "shared_start_list.png"));
+                yield return new WaitForSecondsRealtime(1f);
+                SharedStart.ListForTest(false);
+                string from = Environment.GetEnvironmentVariable("SIEGE_SHARED_FROM") ?? "me";
+                bool picked = SharedStart.Pick(from);
+                if (!picked) SharedStart.Pick(SharedHideout.Scratch);
+                Logger.LogInfo($"[test] The shared hideout's start was asked: picked {(picked ? from : "scratch (" + from + " isn't one of them)")}.");
+            }
+            else Logger.LogInfo("[test] No question how the shared hideout starts: it's started already.");
+            float asked = Time.realtimeSinceStartup;
+            while (!(SharedHideout.In && Singleton<GameWorld>.Instance is HideoutGameWorld && EFT.UI.Screens.EftScreenManager.Instance != null
+                     && EFT.UI.Screens.EftScreenManager.Instance.CheckCurrentScreen(EFT.UI.Screens.EEftScreenType.Hideout)) && Time.realtimeSinceStartup - asked < 300f)
+                yield return new WaitForSecondsRealtime(1f);
+            Logger.LogInfo($"[test] In the shared hideout after {Time.realtimeSinceStartup - asked:F0} s: in = {SharedHideout.In}, with {string.Join(", ", SharedHideout.Names)}.");
+            yield return new WaitForSecondsRealtime(10f);
+            var app = Singleton<ClientApplication<IEftSession>>.Instance as TarkovApplication;
+            var areas = app?.Session?.Profile?.Hideout?.Areas;
+            Logger.LogInfo($"[test] The profile's hideout: {areas?.Count()} areas, the stash at level {areas?.FirstOrDefault(a => a.Type == (int)EFT.EAreaType.Stash)?.Level}.");
+            // SIEGE_PITHIRE=1: a PIT Fireteams teammate hired from inside, as PIT's hire screen does it (prepare, then create):
+            // PIT saves the profile and reads the file back to check the money, which a skipped save used to fail.
+            if (Environment.GetEnvironmentVariable("SIEGE_PITHIRE") != null)
+            {
+                // A name, a voice and a head, as PIT's hire screen sends them (BuildOne's own voice and head).
+                const string Hire = "{\"nickname\":\"Siegetesthire\",\"voice\":\"5fc615110b735e7b024c76ea\",\"head\":\"5cde96047d6c8b20b577f016\"}";
+                var hiring = System.Threading.Tasks.Task.Run(() =>
+                {
+                    var said = new System.Collections.Generic.List<string>();
+                    try
+                    {
+                        string prep = SPT.Common.Http.RequestHandler.PostJson("/singleplayer/pitfireteam/teammate/prepare", Hire);
+                        said.Add("prepare: " + Cut(prep));
+                        var j = Newtonsoft.Json.Linq.JObject.Parse(prep);
+                        var data = j["data"] as Newtonsoft.Json.Linq.JObject ?? j;
+                        string token = (string)(data["QuoteToken"] ?? data["quoteToken"]);
+                        said.Add("price " + (data["Price"] ?? data["price"]) + ", token " + token);
+                        if (!string.IsNullOrEmpty(token))
+                        {
+                            string made = SPT.Common.Http.RequestHandler.PostJson("/singleplayer/pitfireteam/teammate/create", "{\"quoteToken\":\"" + token + "\"," + Hire.Substring(1));
+                            said.Add("create: " + Cut(made));
+                        }
+                    }
+                    catch (Exception e) { said.Add("threw: " + e.Message); }
+                    return said;
+                });
+                while (!hiring.IsCompleted) yield return null;
+                foreach (var line in hiring.Result) Logger.LogInfo("[test] PIT hire " + line);
+                Logger.LogInfo("[test] PIT hire done.");
+            }
+            string Cut(string text) => text == null ? "(nothing)" : text.Length > 300 ? text.Substring(0, 300) + "..." : text;
+            // SIEGE_SHARED_LOCK=1: tries to open decor mode (which asks for the decor lock), says what the answer was, holds it 30 s and shuts it.
+            // With two games, the second's refused while the first holds it. On the overview: decor mode shuts in first person.
+            if (Environment.GetEnvironmentVariable("SIEGE_SHARED_LOCK") != null)
+            {
+                var interiors = HarmonyLib.AccessTools.TypeByName("HideoutInteriors.Interiors");
+                var open = interiors == null ? null : HarmonyLib.AccessTools.Method(interiors, "OpenDecor");
+                var shut = interiors == null ? null : HarmonyLib.AccessTools.Method(interiors, "CloseDecor");
+                if (open == null || shut == null) Logger.LogWarning("[test] Hideout Interiors has no decor mode to try the lock on.");
+                else
+                {
+                    Logger.LogInfo("[test] Lock: opening decor mode.");
+                    open.Invoke(null, null);
+                    yield return new WaitForSecondsRealtime(3f);
+                    Logger.LogInfo($"[test] Lock: decor mode is {(SiegeDecor.DecorOn ? "open" : "not open")}, holding the decor lock: {SharedLocks.Holding("decor")}; others at work: {string.Join(", ", SharedLocks.Others.Select(l => l.Name + " " + l.Kind))}.");
+                    if (SiegeDecor.DecorOn) yield return new WaitForSecondsRealtime(30f);
+                    shut.Invoke(null, null);
+                    yield return new WaitForSecondsRealtime(3f);
+                    Logger.LogInfo($"[test] Lock: decor mode shut, holding the decor lock: {SharedLocks.Holding("decor")}.");
+                }
+            }
+            // Out of the overview and walking about, as the ENTER button does it.
+            try { UnityEngine.Object.FindObjectOfType<EFT.Hideout.HideoutScreenOverlay>()?.EnterHideoutMode(); Logger.LogInfo("[test] Walking about the shared hideout."); }
+            catch (Exception e) { Logger.LogWarning("[test] Couldn't walk about: " + e.Message); }
+            float walked = Time.realtimeSinceStartup;
+            while ((SharedHideout.HideoutPlayer == null || SharedHideout.HideoutPlayer.Position.y < -100f) && Time.realtimeSinceStartup - walked < 30f)
+                yield return new WaitForSecondsRealtime(1f);
+            // SIEGE_SHARED_STAY=<seconds>: that long about the shared hideout, the PIT crew's whereabouts logged every 10 s and one of
+            // them pictured every 30 s (walking through walls was reported).
+            if (float.TryParse(Environment.GetEnvironmentVariable("SIEGE_SHARED_STAY") ?? "", out float stay) && stay > 0f)
+            {
+                float stayed = Time.realtimeSinceStartup;
+                int shot = 0;
+                while (Time.realtimeSinceStartup - stayed < stay)
+                {
+                    yield return new WaitForSecondsRealtime(10f);
+                    var crew = GameObject.Find("Hideout Siege crew");
+                    if (crew == null) { Logger.LogInfo("[test] No crew in the hideout."); continue; }
+                    var mates = new System.Collections.Generic.List<Transform>();
+                    foreach (Transform t in crew.transform) mates.Add(t);
+                    Logger.LogInfo("[test] Crew: " + string.Join("; ", mates.Select(t => t.name.Replace("Hideout Siege teammate ", "") + " at " + t.position.ToString("F1"))));
+                    if (mates.Count > 0 && (int)((Time.realtimeSinceStartup - stayed) / 30f) >= shot)
+                    {
+                        var m = mates[shot % mates.Count];
+                        Vector3 back = m.forward;  // the model faces back along its holder
+                        Snap(m.position + back * 2.6f + m.right * 1.2f + Vector3.up * 1.8f, m.position + Vector3.up * 1f, $"crew_{shot}.png");
+                        shot++;
+                    }
+                }
+            }
+            // With another game in too (SIEGE_SHARED_WAIT seconds): until they're seen, then a picture of them.
+            float.TryParse(Environment.GetEnvironmentVariable("SIEGE_SHARED_WAIT") ?? "0", out float wait);
+            float waited = Time.realtimeSinceStartup;
+            while (SharedHideout.Others.Count == 0 && Time.realtimeSinceStartup - waited < wait) yield return new WaitForSecondsRealtime(1f);
+            if (SharedHideout.Others.Count > 0)
+            {
+                yield return new WaitForSecondsRealtime(12f);
+                var other = SharedHideout.Others[0];
+                var model = GameObject.Find("Hideout Siege player " + other.Name);
+                Logger.LogInfo($"[test] {other.Name} seen after {Time.realtimeSinceStartup - waited:F0} s at {new Vector3(other.X, other.Y, other.Z)}; their model {(model != null ? "at " + model.transform.position + (model.activeInHierarchy ? "" : " (hidden)") : "isn't there")}.");
+                if (model != null)
+                    Snap(model.transform.position + model.transform.forward * -2.5f + Vector3.up * 1.7f, model.transform.position + Vector3.up * 1.1f, "shared_other.png");
+                yield return new WaitForSecondsRealtime(2f);
+            }
+            // SIEGE_SHARED_LIVE=a|b: the live layouts, locks, generator and builds tried between the two games (LiveTest).
+            string live = Environment.GetEnvironmentVariable("SIEGE_SHARED_LIVE");
+            if (!string.IsNullOrEmpty(live)) yield return StartCoroutine(LiveTest.Run(live, Logger, shots));
+            var me = SharedHideout.HideoutPlayer;
+            if (me != null)
+            {
+                Logger.LogInfo($"[test] Standing at {me.Position}; others in sight: {SharedHideout.Others.Count} ({string.Join(", ", SharedHideout.Others.Select(o => o.Name + " at " + new Vector3(o.X, o.Y, o.Z)))}).");
+                try { me.Teleport(me.Position + Quaternion.Euler(0f, me.Rotation.x, 0f) * Vector3.forward * 3f, true); }
+                catch (Exception e) { Logger.LogWarning("[test] Couldn't walk: " + e.Message); }
+                yield return new WaitForSecondsRealtime(4f);
+                Logger.LogInfo($"[test] Now at {me.Position}.");
+            }
+            ScreenCapture.CaptureScreenshot(Path.Combine(shots, "shared_hideout.png"));
+            yield return new WaitForSecondsRealtime(3f);
+            string sharedMode = Environment.GetEnvironmentVariable("SIEGE_SHARED");
+            if (sharedMode == "invade" || sharedMode == "join")
+            {
+                if (sharedMode == "invade")
+                {
+                    // The shared hideout invaded now, its alert up at the menu, and the defence started from it.
+                    SiegeBackend.Trigger();
+                    yield return new WaitForSecondsRealtime(2f);
+                    MenuAlert.Refresh();
+                    Logger.LogInfo("[test] The shared hideout is invaded: starting the defence of it.");
+                }
+                else
+                {
+                    // SIEGE_SHARED=join: someone else has it invaded and hosts the defence; this game presses Start the Defence
+                    // on the alert once it's up (SIEGE_JOIN_AFTER seconds, 45 by default) and joins them.
+                    float.TryParse(Environment.GetEnvironmentVariable("SIEGE_JOIN_AFTER") ?? "45", out float after);
+                    yield return new WaitForSecondsRealtime(after);
+                    MenuAlert.Refresh();
+                    yield return new WaitForSecondsRealtime(4f);
+                    Logger.LogInfo("[test] Joining the defence of the shared hideout.");
+                }
+                yield return new WaitForSecondsRealtime(4f);
+                // As a player would: Esc from walking about to the overview, where the alert's buttons are.
+                if (SiegeLauncher.HideoutWalking)
+                {
+                    ScreenCapture.CaptureScreenshot(Path.Combine(shots, "shared_alert_walking.png"));
+                    yield return new WaitForSecondsRealtime(1f);
+                    Logger.LogInfo("[test] Walking about: Esc for the overview.");
+                    SiegeLauncher.ToOverview();
+                    yield return new WaitForSecondsRealtime(3f);
+                }
+                float readyWait = Time.realtimeSinceStartup;
+                while (!SiegeLauncher.MenuReady && Time.realtimeSinceStartup - readyWait < 60f)
+                {
+                    Logger.LogInfo($"[test] Not ready to launch: on {EFT.UI.Screens.EftScreenManager.Instance?.CurrentScreenController?.ScreenType}, first person {Singleton<GameWorld>.Instance is HideoutGameWorld}.");
+                    yield return new WaitForSecondsRealtime(5f);
+                }
+                bool launched = SiegeLauncher.Launch(SiegeLauncher.Shared);
+                Logger.LogInfo("[test] Launch: " + launched);
+                // On through Fika's screens as for any siege: hosting it, or joining whoever does.
+                if (launched) { stage = IsCoopClient ? 5 : 1; startedAt = Time.realtimeSinceStartup; }
+                yield break;
+            }
+            Logger.LogInfo("[test] Leaving the shared hideout.");
+            SharedHideout.LeaveThen(null);
+            yield return new WaitForSecondsRealtime(15f);
+            Logger.LogInfo($"[test] Shared tour done: in = {SharedHideout.In}.");
+        }
+
+        private System.Collections.IEnumerator Areas()
+        {
+            yield return new WaitForSecondsRealtime(6f);
+            while (Tours.MenuStep(this)) yield return new WaitForSecondsRealtime(1f);
+            var app = Singleton<ClientApplication<IEftSession>>.Instance as TarkovApplication;
+            Logger.LogInfo("[test] Opening the hideout for the areas.");
+            AccessTools.Method(typeof(MainMenuShowOperation), "method_24").Invoke(Traverse.Create(app).Field<MainMenuShowOperation>("_menuOperation").Value, new object[] { null });
+            float asked = Time.realtimeSinceStartup;
+            // The world's there through the loading screen: until the hideout's own screen is up.
+            while (!(Singleton<GameWorld>.Instance is HideoutGameWorld && EFT.UI.Screens.EftScreenManager.Instance != null
+                     && EFT.UI.Screens.EftScreenManager.Instance.CheckCurrentScreen(EFT.UI.Screens.EEftScreenType.Hideout)) && Time.realtimeSinceStartup - asked < 300f)
+                yield return new WaitForSecondsRealtime(1f);
+            Logger.LogInfo($"[test] The hideout's screen is up after {Time.realtimeSinceStartup - asked:F0} s.");
+            yield return new WaitForSecondsRealtime(15f);
+            ScreenCapture.CaptureScreenshot(Path.Combine(shots, "areas_overview.png"));
+            var hideout = Singleton<EFT.Hideout.HideoutRepresentation>.Instance;
+            var datas = hideout?.AreaDatas;
+            Logger.LogInfo($"[test] Areas: {datas?.Count} in all; ours: " + string.Join(", ", (datas ?? new System.Collections.Generic.List<EFT.Hideout.AreaData>())
+                .Where(d => SiegeAreas.Ours(d.Template.Type)).Select(d => $"{(int)d.Template.Type} level {d.CurrentLevel}/{d.Template.MaxLevel} enabled {d.Enabled} '{d.Template.Name}'")));
+            foreach (var type in SiegeAreas.All)
+            {
+                var data = datas?.FirstOrDefault(d => d.Template.Type == type);
+                if (data == null) { Logger.LogInfo($"[test] No area {(int)type}."); continue; }
+                try { data.SetSelectedStatus(true); }
+                catch (Exception e) { Logger.LogWarning($"[test] Selecting area {(int)type}: {e}"); }
+                yield return new WaitForSecondsRealtime(5f);
+                ScreenCapture.CaptureScreenshot(Path.Combine(shots, $"areas_{(int)type}.png"));
+                yield return new WaitForSecondsRealtime(1f);
+                try { data.SetSelectedStatus(false); }
+                catch (Exception e) { Logger.LogWarning($"[test] Leaving area {(int)type}: {e}"); }
+                yield return new WaitForSecondsRealtime(3f);
+            }
+            // Building one: the first of ours whose next level can be paid for, as the panel's button does it.
+            var build = datas?.FirstOrDefault(d => SiegeAreas.Ours(d.Template.Type) && d.CurrentLevel < d.Template.MaxLevel && d.CanBuild(d.CurrentLevel + 1));
+            if (build == null)
+                foreach (var d in (datas ?? new System.Collections.Generic.List<EFT.Hideout.AreaData>()).Where(d => SiegeAreas.Ours(d.Template.Type)))
+                    Logger.LogInfo($"[test] Can't build {(int)d.Template.Type} level {d.CurrentLevel + 1}: " + string.Join(", ", d.NextStage.Requirements.Where(r => !r.Fulfilled).Select(r => r.ToString())));
+            else
+            {
+                Logger.LogInfo($"[test] Building area {(int)build.Template.Type} level {build.CurrentLevel + 1}.");
+                // As the panel's button does it: UpgradeAction starts the build, and again once it's ready installs it.
+                int before = build.CurrentLevel;
+                var task = build.UpgradeAction();
+                float since = Time.realtimeSinceStartup;
+                while (!task.IsCompleted && Time.realtimeSinceStartup - since < 20f) yield return new WaitForSecondsRealtime(.5f);
+                Logger.LogInfo($"[test] The build's asked for: {(task.IsFaulted ? "failed " + task.Exception : "sent")}; the area's {build.Status}.");
+                since = Time.realtimeSinceStartup;
+                while (build.Status != EFT.Hideout.EAreaStatus.ReadyToInstallUpgrade && build.Status != EFT.Hideout.EAreaStatus.ReadyToInstallConstruct
+                       && build.CurrentLevel == before && Time.realtimeSinceStartup - since < 120f)
+                    yield return new WaitForSecondsRealtime(1f);
+                Logger.LogInfo($"[test] After {Time.realtimeSinceStartup - since:F0} s the area's {build.Status}, level {build.CurrentLevel}.");
+                if (build.CurrentLevel == before)
+                {
+                    var done = build.UpgradeAction();
+                    since = Time.realtimeSinceStartup;
+                    while (!done.IsCompleted && Time.realtimeSinceStartup - since < 20f) yield return new WaitForSecondsRealtime(.5f);
+                    yield return new WaitForSecondsRealtime(3f);
+                    Logger.LogInfo($"[test] After finishing: area {(int)build.Template.Type} is level {build.CurrentLevel} ({(done.IsFaulted ? "failed " + done.Exception : "done")}).");
+                }
+                var info = hideout._session.Profile.Hideout.Areas.FirstOrDefault(i => i.Type == (int)build.Template.Type);
+                Logger.LogInfo($"[test] The profile says after: level {info?.Level}, constructing {info?.Constructing}; the area's {build.Status}, level {build.CurrentLevel} (was {before}).");
+                build.SetSelectedStatus(true);
+                yield return new WaitForSecondsRealtime(4f);
+                ScreenCapture.CaptureScreenshot(Path.Combine(shots, "areas_built.png"));
+            }
+            // The hideout's own shutters and the sentry's arc on the floor, from above and to one side.
+            var shutters = SiegeShutters.All.Where(s => s != null).ToList();
+            Logger.LogInfo($"[test] Shutters fitted in the hideout: {shutters.Count}.");
+            for (int i = 0; i < Math.Min(2, shutters.Count); i++)
+            {
+                var sh = shutters[i];
+                Snap(sh.position + sh.forward * 2.5f + Vector3.up * 1.6f, sh.position + Vector3.up * 1.1f, $"hideout_shutter_{i}.png");
+                yield return new WaitForSecondsRealtime(1f);
+            }
+            var arc = GameObject.Find("Hideout Siege sentry arc");
+            Logger.LogInfo($"[test] Sentry arc in the hideout: {(arc != null ? "at " + arc.transform.position : "none")}.");
+            if (arc != null)
+            {
+                Snap(arc.transform.position + arc.transform.forward * -3f + Vector3.up * 6f, arc.transform.position + arc.transform.forward * 4f, "hideout_sentry_arc.png");
+                yield return new WaitForSecondsRealtime(1f);
+                Vector3 gunAt = arc.transform.position;
+                Snap(gunAt + arc.transform.forward * 2.6f + arc.transform.right * 1.2f + Vector3.up * 1.5f, gunAt + Vector3.up * .8f, "hideout_sentry.png");
+                yield return new WaitForSecondsRealtime(1f);
+            }
+            if (Tours.Walk) yield return Tours.HideoutWalk();
+            Logger.LogInfo("[test] Areas tour done.");
+        }
+
+        // SIEGE_EVENT=Smoke: pictures from where you stand as the smoke spreads, and once it's everywhere.
+        private float smokeSeenAt = -1f;
+        private int smokeShots;
+
+        private void SmokeShots()
+        {
+            if (Environment.GetEnvironmentVariable("SIEGE_EVENT") == null || !SiegeLauncher.InSiege || smokeShots >= 3) return;
+            if (!SiegeSmoke.Active) return;
+            if (smokeSeenAt < 0f) { smokeSeenAt = Time.realtimeSinceStartup; Logger.LogInfo("[test] The smoke's started."); }
+            float since = Time.realtimeSinceStartup - smokeSeenAt;
+            float[] at = { 3f, 20f, 45f };
+            if (since < at[smokeShots]) return;
+            ScreenCapture.CaptureScreenshot(Path.Combine(shots, $"smoke_{smokeShots}.png"));
+            var me = Singleton<GameWorld>.Instance?.MainPlayer;
+            Logger.LogInfo($"[test] Pictured the smoke {since:F0} s in; you're {(me != null && SiegeSmoke.In(me.Position) ? "in it" : "not in it")}, fps {1f / Time.smoothDeltaTime:F0}.");
+            smokeShots++;
+        }
+
+        // The first half minute of a siege: every bot's state, each time any changes (PIT Fireteams' teammates never start).
+        private float earlyFrom = -1f;
+        private string earlySaid = "";
+
+        private void EarlyBots()
+        {
+            if (!SiegeLauncher.InSiege || !Singleton<IBotGame>.Instantiated) { earlyFrom = -1f; return; }
+            if (earlyFrom < 0f) earlyFrom = Time.realtimeSinceStartup;
+            if (Time.realtimeSinceStartup - earlyFrom > 40f) return;
+            var owners = Singleton<IBotGame>.Instance.BotsController?.Bots?.BotOwners;
+            if (owners == null) return;
+            var game = Singleton<AbstractGame>.Instantiated ? Singleton<AbstractGame>.Instance.Status.ToString() : "?";
+            string now = $"game={game} " + string.Join(", ", System.Linq.Enumerable.Select(System.Linq.Enumerable.ToList(owners), b => b == null ? "null" :
+                $"{b.Profile?.Info?.Settings?.Role}{(SiegeCompat.PitFollower((EFT.IPlayer)b.GetPlayer) ? "(PIT)" : "")}:{b.BotState}:{(b.Brain?.Agent != null ? "brain" : "nobrain")}:weapon {(b.WeaponManager?.IsReady == true ? "ready" : "not ready")}:updates {(UpdateCounts.TryGetValue(b, out int n) && n > 0 ? "yes" : "none")}"));
+            if (now == earlySaid) return;
+            earlySaid = now;
+            Logger.LogInfo($"[bots] {Time.realtimeSinceStartup - earlyFrom:F1}s {now}");
+        }
+
+        // How many times each bot's been updated, for the early log.
+        internal static readonly System.Collections.Generic.Dictionary<BotOwner, int> UpdateCounts = new System.Collections.Generic.Dictionary<BotOwner, int>();
+
+        [HarmonyPatch(typeof(BotOwner), nameof(BotOwner.UpdateManual))]
+        internal static class CountUpdates
+        {
+            [HarmonyPostfix]
+            private static void Postfix(BotOwner __instance)
+            {
+                if (__instance == null || !SiegeLauncher.InSiege) return;
+                UpdateCounts.TryGetValue(__instance, out int n);
+                // Rounded down so the line only changes now and then.
+                UpdateCounts[__instance] = n + 1;
+            }
+        }
+
+        private void TabletTour()
+        {
+            if (Environment.GetEnvironmentVariable("SIEGE_TABLET") == null || touring || toured) return;
+            var world = Singleton<GameWorld>.Instance;
+            if (world == null || world is HideoutGameWorld || world.MainPlayer == null) { raidSeenAt = -1f; return; }
+            // The player's there through the loading screen: only once the raid's really going.
+            if (!Singleton<AbstractGame>.Instantiated || Singleton<AbstractGame>.Instance.Status != GameStatus.Started) { raidSeenAt = -1f; return; }
+            if (SiegeLauncher.InSiege && SiegeState.Phase != SiegePhase.Fighting) return;
+            if (raidSeenAt < 0f) raidSeenAt = Time.realtimeSinceStartup;
+            if (Time.realtimeSinceStartup - raidSeenAt < 20f) return;
+            touring = true;
+            StartCoroutine(Tour());
+        }
+
+        private System.Collections.IEnumerator Tour()
+        {
+            Logger.LogInfo("[test] Tablet tour: bringing it up.");
+            SiegeTablet.TestCarry = true;
+            string where = SiegeLauncher.InSiege ? "siege" : "raid";
+            foreach (int page in SiegeTablet.TestPages)
+            {
+                SiegeTablet.TestShow(page);
+                float since = Time.realtimeSinceStartup;
+                yield return new WaitForSecondsRealtime(2.5f);
+                if (page == 2 && !SiegeLauncher.InSiege)
+                {
+                    while (!SiegeRaidMap.Ready && Time.realtimeSinceStartup - since < 90f) yield return new WaitForSecondsRealtime(.5f);
+                    Logger.LogInfo($"[test] The raid map was ready after {Time.realtimeSinceStartup - since:F1} s.");
+                    yield return new WaitForSecondsRealtime(1.5f);
+                }
+                ScreenCapture.CaptureScreenshot(Path.Combine(shots, $"tablet_{where}_page{page}.png"));
+                Logger.LogInfo($"[test] Pictured the tablet's page {page}.");
+                yield return new WaitForSecondsRealtime(1f);
+                if (page == 2 && !SiegeLauncher.InSiege)
+                {
+                    for (int i = 0; i < 4; i++) SiegeRaidMap.Zoom(1f);
+                    yield return new WaitForSecondsRealtime(1f);
+                    ScreenCapture.CaptureScreenshot(Path.Combine(shots, $"tablet_{where}_map_zoomed.png"));
+                    yield return new WaitForSecondsRealtime(1f);
+                    for (int i = 0; i < 6; i++) SiegeRaidMap.Zoom(-1f);
+                }
+            }
+            SiegeTablet.TestClose();
+            yield return new WaitForSecondsRealtime(1.5f);
+            ScreenCapture.CaptureScreenshot(Path.Combine(shots, $"tablet_{where}_closed.png"));
+            SiegeTablet.TestCarry = false;
+            toured = true;
+            Logger.LogInfo("[test] Tablet tour done.");
+        }
+
         private void Update()
         {
             ReportSpent();
+            ReportAverages();
             ShowNewThings();
             LogWalk();
             LogSpawns();
@@ -460,10 +988,17 @@ namespace HideoutSiege.Dev
             }
             try { Step(); }
             catch (Exception e) { Logger.LogError(e); nextTry = Time.realtimeSinceStartup + 10f; }
+            TabletTour();
+            AreasTour();
+            SharedTour();
+            try { EarlyBots(); } catch (Exception e) { Logger.LogWarning("[bots] " + e.Message); }
+            SmokeShots();
+            try { RoomShots(); } catch (Exception e) { Logger.LogWarning("[test] Room pictures: " + e.Message); }
             LogCinematic();
             // Pictures every 0.3 s on the camera stall the game each time, which makes the walk look rough: only when asked.
             if (Environment.GetEnvironmentVariable("SIEGE_CINESHOTS") != null && SiegeCinematic.Active && nextShot - Time.realtimeSinceStartup > .3f) nextShot = Time.realtimeSinceStartup + .3f;
-            if (Environment.GetEnvironmentVariable("SIEGE_HITCHES") != null || WalkLog) nextShot = float.MaxValue;
+            if (Environment.GetEnvironmentVariable("SIEGE_HITCHES") != null || WalkLog || Filming || Perf.On || Bench.On) nextShot = float.MaxValue;
+            Showcase.RunLater();
             if (Time.realtimeSinceStartup >= nextShot)
             {
                 nextShot = Time.realtimeSinceStartup + (SiegeCinematic.Active ? .3f : SiegeState.Phase == SiegePhase.Prep ? 4f : 12f);
@@ -481,9 +1016,14 @@ namespace HideoutSiege.Dev
         {
             var world = Singleton<GameWorld>.Instance;
             var me = world?.MainPlayer;
+            if (me != null && !(world is HideoutGameWorld))
+                try { Tours.InRaid(me, !IsCoopClient); } catch (Exception e) { Logger.LogWarning("[show] " + e.Message); }
             if (me != null && SiegeLauncher.InSiege)
             {
                 if (SiegeState.Phase == SiegePhase.Prep && !racksScanned) ScanRacks();
+                if (!IsCoopClient) Perf.Tick(this, me);
+                if (!IsCoopClient) Bench.Tick(this, me);
+                try { Showcase.Tick(me, !IsCoopClient); } catch (Exception e) { Logger.LogWarning("[show] " + e); }
                 if (!IsCoopClient && Environment.GetEnvironmentVariable("SIEGE_GEN") != null && (rackView < 0 || rackView >= RackViews.Length) && SiegeState.Phase == SiegePhase.Prep) TryGenerator(me);
                 if (SiegeState.Phase == SiegePhase.Prep && Environment.GetEnvironmentVariable("SIEGE_TAKE") != null && Time.time >= scenarioNext) TakeNext(me);
                 if (SiegeState.Phase == SiegePhase.Fighting && !reported) { reported = true; Report(me); }
@@ -518,8 +1058,38 @@ namespace HideoutSiege.Dev
                         if (Physics.Raycast(inside + across * side + Vector3.up, Vector3.down, out var floor, 3f, EFTHardSettings.Instance.MOVEMENT_MASK))
                             SiegeSandbags.Place(floor.point, Mathf.Atan2(-SiegeBreach.Outward.x, -SiegeBreach.Outward.z) * Mathf.Rad2Deg + 180f);
                 }
+                // SIEGE_SHUTTERDOWN: every shutter down as the fight starts (as from the Security console), so they have to get
+                // through door and shutter both.
+                if (SiegeState.Phase == SiegePhase.Fighting && !shuttersDropped && Environment.GetEnvironmentVariable("SIEGE_SHUTTERDOWN") != null)
+                {
+                    shuttersDropped = true;
+                    var fitted = SiegeShutters.All.Where(s => s != null).ToList();
+                    Logger.LogInfo($"[test] Shutters: {fitted.Count} fitted, power {SiegePower.Has(SiegePower.Shutters)}; dropping them all.");
+                    SiegeShutters.Set(-1, true);
+                }
+                // Then, whenever it changes: each shutter (standing or blown, down or up) and the door in its doorway.
+                if (shuttersDropped && SiegeState.Phase == SiegePhase.Fighting && Time.realtimeSinceStartup >= nextShutterLook)
+                {
+                    nextShutterLook = Time.realtimeSinceStartup + 1f;
+                    var doors = FindObjectsOfType<EFT.Interactive.Door>();
+                    var sb = new System.Text.StringBuilder();
+                    for (int i = 0; i < SiegeShutters.All.Count; i++)
+                    {
+                        var s = SiegeShutters.All[i];
+                        if (s == null) { sb.Append($" {i}:gone"); continue; }
+                        Door near = null; float best = 2.5f * 2.5f;
+                        foreach (var d in doors)
+                        {
+                            float dd = (d.transform.position - s.position).sqrMagnitude;
+                            if (dd < best) { best = dd; near = d; }
+                        }
+                        sb.Append($" {i}:{(s.gameObject.activeInHierarchy ? (SiegeShutters.IsOpen(s) ? "up" : "down") : "BLOWN")}/door {(near == null ? "none" : near.gameObject.activeInHierarchy && near.GetComponentsInChildren<Collider>().Any(c => c.enabled) ? near.DoorState.ToString() : "GONE")}");
+                    }
+                    string now = sb + " hits " + SiegeState.Get("shutterHits");
+                    if (now != shutterLook) { shutterLook = now; Logger.LogInfo("[test] Shutters:" + now); }
+                }
                 // The first time they go to breach your defences, the one going is shot down before his charge is on.
-                if (!breachShot && Environment.GetEnvironmentVariable("SIEGE_STOPBREACH") != null && SiegeState.Banner == "THEY'RE BREACHING YOUR DEFENCES" && Time.time < SiegeState.BannerUntil)
+                if (!breachShot && Environment.GetEnvironmentVariable("SIEGE_STOPBREACH") != null && Loc.Show(SiegeState.Banner) == "THEY'RE BREACHING YOUR DEFENCES" && Time.time < SiegeState.BannerUntil)
                 {
                     breachShot = true;
                     foreach (var b in System.Linq.Enumerable.ToList(SiegeDirector.Breachers))
@@ -550,6 +1120,7 @@ namespace HideoutSiege.Dev
                     }
                 }
                 LogBanners();
+                CamBlips();
                 if (Environment.GetEnvironmentVariable("SIEGE_STASH") != null) StashSteps(me);
                 // SIEGE_ASK: ask for the first thing of another player's on the racks. SIEGE_ANSWER=yes|no: answer whoever asks.
                 if (Environment.GetEnvironmentVariable("SIEGE_ASK") != null) AskSteps(me);
@@ -560,7 +1131,8 @@ namespace HideoutSiege.Dev
                     SiegeAsk.Respond(answer == "yes");
                 }
                 // "second": hold out in the first siege, go down in the last.
-                bool dieThisOne = Environment.GetEnvironmentVariable("SIEGE_DIE") != "second" || loops <= 1;
+                bool dieThisOne = (Environment.GetEnvironmentVariable("SIEGE_DIE") != "second" || loops <= 1)
+                    && (Environment.GetEnvironmentVariable("SIEGE_DIE") != "last" || SiegeState.Wave >= SiegeState.TotalWaves);
                 if (SiegeState.Phase == SiegePhase.Fighting && !died && !godAfterSecond && dieThisOne && Environment.GetEnvironmentVariable("SIEGE_DIE") != null)
                 {
                     if (diedAt == 0f) diedAt = Time.time + 3f;
@@ -573,7 +1145,7 @@ namespace HideoutSiege.Dev
                     }
                 }
             }
-            if (Environment.GetEnvironmentVariable("SIEGE_OPENHIDEOUT") != null && stage == 0 && backAt > 0f && !hideoutSeen && Time.realtimeSinceStartup - backAt > 8f)
+            if (Environment.GetEnvironmentVariable("SIEGE_OPENHIDEOUT") != null && stage == 0 && backAt > 0f && !hideoutSeen && Time.realtimeSinceStartup - backAt > 8f && !Tours.FinalBoard(this))
             {
                 hideoutAsked = true;
                 // Nothing happens if the results screens are still closing, so keep asking.
@@ -595,6 +1167,7 @@ namespace HideoutSiege.Dev
                     hideoutChecked = true;
                     ScreenCapture.CaptureScreenshot(Path.Combine(shots, "hideout.png"));
                     Logger.LogInfo($"[siege] HIDEOUT CHECK: root screen {EFT.UI.Screens.EftScreenManager.Instance.RootScreenType}, player {world?.MainPlayer?.Position}.");
+                    if (Tours.Walk) StartCoroutine(Tours.HideoutWalk());
                 }
             }
             if (hideoutChecked && Environment.GetEnvironmentVariable("SIEGE_SECOND") != null && Time.realtimeSinceStartup >= hideoutCheckAt + 3f && !secondAsked)
@@ -620,10 +1193,24 @@ namespace HideoutSiege.Dev
 
         private string lastBanner = "";
 
+        // The camera alert's blips: the whole screen pictured (up to 4, 6 s apart) while a camera has one of them in sight.
+        private int camShots;
+        private float nextCamShot;
+        private void CamBlips()
+        {
+            string cams = SiegeState.Get("cams");
+            if (string.IsNullOrEmpty(cams) || camShots >= 4 || Time.time < nextCamShot || SiegeState.Phase != SiegePhase.Fighting) return;
+            nextCamShot = Time.time + 6f;
+            camShots++;
+            var me = Singleton<GameWorld>.Instance?.MainPlayer;
+            Logger.LogInfo($"[test] Camera blips: cams {cams}, me at {(me != null ? me.Position.ToString("F1") : "?")}: camblip_{camShots}.png");
+            ScreenCapture.CaptureScreenshot(Path.Combine(shots, $"camblip_{camShots}.png"));
+        }
+
         // Each announcement, with where whoever's breaching is, and how far that is from the nearest of your defences and doors.
         private void LogBanners()
         {
-            string banner = Time.time < SiegeState.BannerUntil ? SiegeState.Banner : "";
+            string banner = Time.time < SiegeState.BannerUntil ? Loc.Show(SiegeState.Banner) : "";
             if (banner == lastBanner) return;
             lastBanner = banner;
             if (banner.Length == 0) return;
@@ -953,6 +1540,8 @@ namespace HideoutSiege.Dev
 
         private void Step()
         {
+            // Only the hideout and its areas: no siege launched, nothing else driven.
+            if (Environment.GetEnvironmentVariable("SIEGE_HIDEOUTONLY") != null) return;
             Scenario();
             if (Time.realtimeSinceStartup < nextTry) return;
             nextTry = Time.realtimeSinceStartup + 1f;
@@ -976,8 +1565,14 @@ namespace HideoutSiege.Dev
                     if (menuSeenAt < 0)
                     {
                         menuSeenAt = Time.realtimeSinceStartup;
-                        Logger.LogInfo("Menu is up. Invading.");
-                        SiegeBackend.Trigger();
+                        // SIEGE_RADIO: the invasion's left to come when it's due (in the raid), for the radio to hear it.
+                        // (Nor for the shared hideout's live test: it's not about an invasion of your own.)
+                        if (Environment.GetEnvironmentVariable("SIEGE_RADIO") == null && Environment.GetEnvironmentVariable("SIEGE_SHARED_LIVE") == null)
+                        {
+                            Logger.LogInfo("Menu is up. Invading.");
+                            SiegeBackend.Trigger();
+                        }
+                        else Logger.LogInfo("Menu is up. Not invading: the radio test waits for it in the raid.");
                         MenuAlert.Refresh();
                         return;
                     }
@@ -989,6 +1584,9 @@ namespace HideoutSiege.Dev
                         return;
                     }
                     if (Time.realtimeSinceStartup - menuSeenAt < 25f) return;
+                    // The shared hideout's tour launches its own siege (SIEGE_SHARED=invade) or none at all.
+                    if (Environment.GetEnvironmentVariable("SIEGE_SHARED") != null) return;
+                    if (Tours.MenuStep(this)) return;
                     if (!SiegeLauncher.MenuReady)
                     {
                         if (Time.realtimeSinceStartup >= nextNotReady) { nextNotReady = Time.realtimeSinceStartup + 10f; Logger.LogInfo("[test] The menu isn't ready for a launch yet."); }
@@ -1034,6 +1632,7 @@ namespace HideoutSiege.Dev
                             DefenceRating.ForceLast = each[Mathf.Min(launched, each.Length - 1)].Trim();
                             Logger.LogInfo("[test] This siege's last wave: " + DefenceRating.ForceLast);
                         }
+                        string mode = Tours.ModeFor(launched);
                         launched++;
                         Logger.LogInfo("Launching the siege.");
                         Logger.LogInfo($"[take] At the menu: {app.Session.Profile.Inventory.FastAccess.BoundItems.Count} binds.");
@@ -1043,7 +1642,7 @@ namespace HideoutSiege.Dev
                             layout[EAreaType.Security] = security;
                             HideoutCopy.HostLayout = layout;
                         }
-                        SiegeLauncher.Launch();
+                        SiegeLauncher.Launch(mode);
                     }
                     stage = IsCoopClient ? 5 : 1;
                     startedAt = Time.realtimeSinceStartup;
@@ -1075,7 +1674,7 @@ namespace HideoutSiege.Dev
                     Telemetry();
                     // Searching the scene for the results screen costs ~50 ms in the hideout: only once the raid's over.
                     if (Singleton<GameWorld>.Instantiated && Singleton<GameWorld>.Instance != null && Singleton<GameWorld>.Instance.MainPlayer != null) return;
-                    if (loops > 1 && (Environment.GetEnvironmentVariable("SIEGE_RESULTS") == "next" ? StepResults() : ClickThroughResults())) { pictured.Clear(); loops--; stage = 0; menuSeenAt = -1; bannerShot = false; readyShot = false; readyShotAt = -1f; Logger.LogInfo("Back to the menu for another siege."); }
+                    if (loops > 1 && (Environment.GetEnvironmentVariable("SIEGE_RESULTS") == "next" ? StepResults() : ClickThroughResults())) { pictured.Clear(); loops--; stage = 0; menuSeenAt = -1; Tours.NewVisit(); bannerShot = false; readyShot = false; readyShotAt = -1f; Logger.LogInfo("Back to the menu for another siege."); }
                     else if (loops <= 1 && backAt < 0f && Environment.GetEnvironmentVariable("SIEGE_OPENHIDEOUT") != null
                         && (Environment.GetEnvironmentVariable("SIEGE_RESULTS") == "next" ? StepResults() : ClickThroughResults())) { stage = 0; backAt = Time.realtimeSinceStartup; menuSeenAt = 1e9f; Logger.LogInfo("Back to the menu."); }
                     return;
@@ -1134,7 +1733,9 @@ namespace HideoutSiege.Dev
             button.OnClick.Invoke();
             return true;
         }
-        private bool godded, bannerShot, canvasesLogged;
+        private bool godded, bannerShot, canvasesLogged, shuttersDropped;
+        private float nextShutterLook;
+        private string shutterLook = "";
         private static readonly string AutoKill = Environment.GetEnvironmentVariable("SIEGE_AUTOKILL");
         private readonly System.Collections.Generic.Dictionary<BotOwner, float> seen = new System.Collections.Generic.Dictionary<BotOwner, float>();
 
@@ -1182,9 +1783,14 @@ namespace HideoutSiege.Dev
             var me = world.MainPlayer;
             if (Environment.GetEnvironmentVariable("SIEGE_GOD") != null && me.ActiveHealthController != null && !SiegeCinematic.Active)
             {
-                me.ActiveHealthController.SetDamageCoeff(0f);
-                if (!godded) Logger.LogInfo("God mode for testing.");
-                godded = true;
+                // Fika's health sync isn't ready in the first moments of a raid: it's tried again next time.
+                try
+                {
+                    me.ActiveHealthController.SetDamageCoeff(0f);
+                    if (!godded) Logger.LogInfo("God mode for testing.");
+                    godded = true;
+                }
+                catch (NullReferenceException) { }
             }
             if (SiegeCinematic.Active && !canvasesLogged)
             {
@@ -1206,7 +1812,7 @@ namespace HideoutSiege.Dev
                     try { goal = b.Memory?.GoalEnemy != null ? $"enemy(vis={b.Memory.GoalEnemy.IsVisible})" : "noenemy"; } catch (Exception) { goal = "?"; }
                     string layer = "", act = "";
                     try { layer = b.Brain?.ActiveLayerName(); act = b.Brain?.GetActiveNodeReason(); } catch (Exception) { layer = "?"; }
-                    sb.Append($"\n   {b.Profile.Info.Settings.Role} d={Vector3.Distance(b.Position, me.Position):F1} pos={b.Position} {goal} layer={layer} act={act}");
+                    sb.Append($"\n   {b.Profile.Info.Settings.Role} d={Vector3.Distance(b.Position, me.Position):F1} pos={b.Position} {goal} layer={layer} act={act} state={b.BotState}{(SiegeCompat.PitFollower((EFT.IPlayer)b.GetPlayer) ? " PIT" : "")}");
                     if (Environment.GetEnvironmentVariable("SIEGE_SAINLOG") != null) sb.Append(SainState(b));
                     if (!seen.ContainsKey(b)) seen[b] = Time.realtimeSinceStartup;
                     if (AutoKill != null && !SiegeDirector.Waiting.Contains(b) && Time.realtimeSinceStartup - seen[b] > float.Parse(AutoKill))
@@ -1282,6 +1888,8 @@ namespace HideoutSiege.Dev
         }
 
         private static bool IsCoopClient => Environment.GetEnvironmentVariable("SIEGE_ROLE") == "client";
+        // Filmed: no pictures every few seconds (each one stalls the game, which shows in the film).
+        private static readonly bool Filming = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SIEGE_RECORD"));
         private static bool IsHeadless => Environment.GetEnvironmentVariable("SIEGE_ROLE") == "headless";
         // SIEGE_HEADLESS: ask a Fika headless to host the siege, then join it, as the "Use headless" toggle does.
         private static bool UseHeadless => Environment.GetEnvironmentVariable("SIEGE_HEADLESS") != null;
@@ -1455,12 +2063,22 @@ namespace HideoutSiege.Dev
 
         private int lastBots = -1;
 
+        private readonly System.Collections.Generic.HashSet<string> backLogged = new System.Collections.Generic.HashSet<string>();
+
         private void LogSpawns()
         {
             if (!SiegeLauncher.InSiege || !Singleton<IBotGame>.Instantiated) return;
             var owners = Singleton<IBotGame>.Instance.BotsController?.Bots?.BotOwners; int count = owners == null ? 0 : System.Linq.Enumerable.Count(owners);
             if (count != lastBots) Logger.LogInfo($"[spawned] {Time.time:F2} bots={count} phase={SiegeState.Phase}");
             lastBots = count;
+            // Each newcomer's back slot: a stolen gun's id starts with 5151e9e2 (the server's mark the siege looks for).
+            if (owners != null && Showcase.On)
+                foreach (var b in owners)
+                {
+                    if (b == null || !backLogged.Add(b.ProfileId)) continue;
+                    var back = b.GetPlayer?.Inventory?.Equipment?.GetSlot(EFT.InventoryLogic.EquipmentSlot.SecondPrimaryWeapon)?.ContainedItem;
+                    if (back != null) Logger.LogInfo($"[spawned] A {b.Profile.Info.Settings.Role} with {back.ShortName.Localized()} ({back.Id}) on his back.");
+                }
         }
 
         private System.Collections.Generic.List<(string Name, Vector3 From, Vector3 To)> scanViews;

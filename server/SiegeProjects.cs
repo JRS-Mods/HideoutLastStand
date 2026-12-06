@@ -30,7 +30,16 @@ public record SiegeDamageData : IRequestData
     public List<SiegeDamage>? Damage { get; init; }
 }
 
-public record SiegeEmptyProjectsData : IRequestData;
+public record SiegeShuttersData : IRequestData
+{
+    public bool Down { get; init; }
+}
+
+public record SiegeEmptyProjectsData : IRequestData
+{
+    // The language the asking game is in.
+    public string? Language { get; init; }
+}
 
 /// <summary>
 /// What you build for the siege in the hideout, the way the front door's upgrades are built: the front door's upgrades,
@@ -59,18 +68,26 @@ public static class SiegeProjects
             1, [(Bolts, 3), (Screws, 2), (MetalParts, 2)], 3600) { Place = Security },
         new("6a5e6e1e00000000000e0003", "Extra barricades", "More to build defences with: 6 more defence points.",
             1, [(Roubles, 30000), (Nails, 3), (Bolts, 2)], 2700) { Place = Security },
-        new("6a5e6e1e00000000000e0004", "CCTV", "Cameras you place with Hideout Interiors, and a monitor at the Security station to watch them. They need power, and they can be shot out.",
-            2, [(Roubles, 80000), (Circuit, 2), (PowerCord, 2), (MilitaryCable, 1)], 7200) { Place = Security },
-        new("6a5e6e1e00000000000e0005", "Mounted gun overhaul", "The mounted gun minds the door with 60 rounds a wave, out to 32 metres, and settles on a target twice as fast.",
+        new("6a5e6e1e00000000000e0004", "CCTV", "Cameras you place with Hideout Interiors, and monitors to watch them on. They need power, and they can be shot out.",
+            2, [(Roubles, 80000), (Circuit, 2), (PowerCord, 2), (MilitaryCable, 1)], 7200) { Place = "area" },
+        new("6a5e6e1e00000000000e0005", "Sentry overhaul", "Your automated sentries reach out to 32 metres, and settle on a target twice as fast.",
             2, [(Roubles, 60000), (MetalParts, 3), (Motor, 1), (Gauge, 1)], 7200) { Place = Security },
-        new("6a5e6e1e00000000000e0006", "Motion sensors", "Sensors you place with Hideout Interiors: one marks anyone who moves within 6 metres of it.",
-            2, [(Wires, 2), (Capacitors, 2), (Bulb, 2)], 5400) { Place = Security, After = "6a5e6e1e00000000000e0001" },
-        new("6a5e6e1e00000000000e0007", "Security shutters", "Steel shutters you place with Hideout Interiors to split the hideout up: close one to hold them back, and they have to blow it.",
-            3, [(Roubles, 150000), (MetalParts, 4), (Motor, 2), (Bolts, 4)], 10800) { Place = Security },
-        new("6a5e6e1e00000000000e0008", "Emergency power", "A battery bank that runs two of your systems for 5 minutes once the generator's off: lights, cameras, shutters or the mounted gun. Choose at the generator.",
+        new("6a5e6e1e00000000000e0006", "Camera alarm", "Your cameras sound the alarm when one sees any of them, and your shutters come down by themselves.",
+            2, [(Wires, 2), (Capacitors, 2), (Bulb, 2)], 5400) { Place = "area" },
+        new("6a5e6e1e00000000000e0007", "Security shutters", "A steel shutter on every doorway in your hideout. They drop by themselves when an alarm goes off (a camera seeing one of them, or the front door going), and they have to blow one to get through. Open them at the shutter or the Security station's console.",
+            3, [(Roubles, 150000), (MetalParts, 4), (Motor, 2), (Bolts, 4)], 10800) { Place = "area" },
+        new("6a5e6e1e00000000000e0008", "Emergency power", "A battery bank that runs two of your systems for 5 minutes once the generator's off: lights, cameras or shutters. Choose at the generator.",
             3, [(Roubles, 120000), (CarBattery, 2), (PowerSupply, 1), (MilitaryCable, 1)], 10800) { Place = Security },
         new("6a5e6e1e00000000000e0009", "Advanced breach detection", "You're told where each wave's coming in before it does, and marked the moment one of them heads off to blow something.",
-            3, [(MilitaryBoard, 1), (Circuit, 2), (Rechargeable, 2)], 7200) { Place = Security, After = "6a5e6e1e00000000000e0001" },
+            3, [(MilitaryBoard, 1), (Circuit, 2), (Rechargeable, 2)], 7200) { Place = Security, Room = SiegeRooms.Surveillance, After = "6a5e6e1e00000000000e0001" },
+        new("6a5e6e1e00000000000e000b", "Night vision cameras", "Your cameras see in the dark: a key switches their picture to night vision, at the monitor and on the tablet. For when they've cut the power.",
+            2, [(Roubles, 90000), (Circuit, 2), (Bulb, 2), (Capacitors, 2)], 7200) { Place = "area" },
+        new("6a5e6e1e00000000000e000c", "Thermal cameras", "Your cameras see heat: anyone a camera has in sight shows white-hot, through smoke and in the dark.",
+            3, [(Roubles, 200000), (MilitaryBoard, 1), (MilitaryCable, 2), (Gauge, 1)], 10800) { Place = "area" },
+        // Not an unlock: an order for the tablet. Retired (the radio's crafted now, and Mechanic sends the first): offered
+        // nowhere, kept so one ordered before still comes.
+        new("6a5e6e1e00000000000e000a", "Order a security tablet", "A tablet for a special slot, sent by message when it's ready. In a raid it shows when the next invasion's due; in a siege, your cameras from anywhere.",
+            1, [(Roubles, 50000), (Circuit, 1), (Wires, 1)], 1800) { Place = "retired", Order = true },
     ];
 
     // Repairs: what a siege broke. Their cost depends on how much there is.
@@ -99,15 +116,17 @@ public static class SiegeProjects
     }
 
     /// <summary>Why it can't be started yet, or null.</summary>
-    public static string? Locked(PmcData pmc, DoorUpgrade project, List<SiegeDamage> damage)
+    public static string? Locked(PmcData pmc, DoorUpgrade project, List<SiegeDamage> damage, string language = "en")
     {
-        if (project.Soon) return "Not in this version yet";
-        if (project.Place == Door) return DoorUpgrades.Locked(pmc, project);
-        if (project.Repairs is not null) return damage.Any(d => d.Kind == project.Repairs) ? null : "Nothing to repair";
+        if (project.Soon) return SiegeLang.In(language, "locked.soon");
+        if (project.Place == Door) return DoorUpgrades.Locked(pmc, project, language);
+        if (project.Repairs is not null) return damage.Any(d => d.Kind == project.Repairs) ? null : SiegeLang.In(language, "locked.nothingToRepair");
         if (project.After is { } after && !DoorUpgrades.Built(pmc, Unlocks.First(u => u.Id == after)))
-            return $"Build the {Unlocks.First(u => u.Id == after).Name.ToLowerInvariant()} first";
+            return SiegeLang.In(language, "locked.after", Unlocks.First(u => u.Id == after).NameIn(language).ToLowerInvariant());
+        if (project.Room is { } room && SiegeRooms.Present && !SiegeRooms.Built(pmc, room))
+            return SiegeLang.In(language, "locked.room", SiegeRooms.RoomName(room, language));
         int security = pmc.Hideout?.Areas?.FirstOrDefault(a => a.Type == SPTarkov.Server.Core.Models.Enums.Hideout.HideoutAreas.Security)?.Level ?? 0;
-        if (security < project.Security) return $"Needs Security level {project.Security}";
+        if (security < project.Security) return SiegeLang.In(language, "locked.security", project.Security);
         return null;
     }
 
@@ -133,35 +152,48 @@ public static class SiegeProjects
 [Injectable]
 public sealed class ProjectsRouter(JsonUtil json, ProfileHelper profiles, SiegeStore store) : StaticRouter(json, [
     // A headless hosting a siege asks for whoever it's hosting for.
-    new RouteAction<SiegeEmptyProjectsData>(SiegeIds.RouteProjects, (_, _, session, _, _) => new ValueTask<string>(Describe(profiles, store, new MongoId(SiegeOwners.Of(session.ToString()))))),
+    new RouteAction<SiegeEmptyProjectsData>(SiegeIds.RouteProjects, (_, data, session, _, _) =>
+    {
+        SiegeLang.Said(session.ToString(), data.Language);
+        return new ValueTask<string>(Describe(profiles, store, new MongoId(SiegeOwners.Of(session.ToString())), SiegeLang.Of(session.ToString())));
+    }),
+    // From the tablet out on a raid: whether the shutters come down if they come while you're out.
+    new RouteAction<SiegeShuttersData>(SiegeIds.RouteShutters, (_, data, session, _, _) =>
+    {
+        store.SetShuttersDown(session.ToString(), data.Down);
+        return new ValueTask<string>("{}");
+    }),
     new RouteAction<SiegeDamageData>(SiegeIds.RouteDamage, (_, data, session, _, _) =>
     {
-        // Only for the hideout's owner's own siege: not a practice, not a friend's.
+        // Only for the hideout's owner's own siege: not a practice, not a friend's, not one of your own in the shared hideout.
         string id = session.ToString();
-        if (!SiegeOwners.IsGuest(id) && !SiegePlayModes.IsPractice(id)) store.AddDamage(SiegeOwners.Of(id), data.Damage ?? []);
+        if (!SiegeOwners.IsGuest(id) && !SiegePlayModes.Spares(id)) store.AddDamage(SharedHideout.StateId(SiegeOwners.Of(id)), data.Damage ?? []);
         return new ValueTask<string>("{}");
     }),
 ])
 {
-    private static string Describe(ProfileHelper profiles, SiegeStore store, MongoId session)
+    private static string Describe(ProfileHelper profiles, SiegeStore store, MongoId session, string language)
     {
         PmcData? pmc = profiles.GetPmcProfile(session);
-        var damage = store.Damage(session.ToString());
-        if (pmc != null && SiegeProjects.Settle(pmc, damage)) store.SetDamage(session.ToString(), damage);
+        SiegeAreas.Give(pmc);
+        string kept = SharedHideout.StateId(session.ToString());
+        var damage = store.Damage(kept);
+        if (pmc != null && SiegeProjects.Settle(pmc, damage)) store.SetDamage(kept, damage);
+        if (pmc != null) SiegeTabletItem.Instance?.Deliver(pmc, session);
         var list = SiegeProjects.All.Select(u =>
         {
             var progress = pmc != null ? DoorUpgrades.Progress(pmc, u) : null;
             string state = pmc != null && DoorUpgrades.Built(pmc, u) ? "built" : progress != null ? "building" : "none";
             return new Dictionary<string, object?>
             {
-                ["id"] = u.Id, ["name"] = u.Name, ["description"] = u.Description, ["security"] = u.Security, ["seconds"] = u.Seconds,
-                ["place"] = u.Place, ["repairs"] = u.Repairs,
+                ["id"] = u.Id, ["name"] = u.NameIn(language), ["description"] = u.DescriptionIn(language), ["security"] = u.Security, ["seconds"] = u.TakesSeconds,
+                ["place"] = SiegeRooms.PlaceOf(u), ["repairs"] = u.Repairs, ["order"] = u.Order,
                 ["cost"] = SiegeProjects.Cost(u, damage).Select(c => new Dictionary<string, object> { ["template"] = c.Template, ["count"] = c.Count }).ToList(),
                 ["state"] = state, ["completeAt"] = progress?.ImproveCompleteTimestamp ?? 0,
-                ["locked"] = pmc != null && state == "none" ? SiegeProjects.Locked(pmc, u, damage) : null,
+                ["locked"] = pmc != null && state == "none" ? SiegeProjects.Locked(pmc, u, damage, language) : null,
             };
         }).ToList();
-        return JsonSerializer.Serialize(new Dictionary<string, object> { ["upgrades"] = list, ["damage"] = damage, ["points"] = pmc != null ? SiegeBudget.Points(pmc) : 0 });
+        return JsonSerializer.Serialize(new Dictionary<string, object> { ["upgrades"] = list, ["damage"] = damage, ["points"] = pmc != null ? SiegeBudget.Points(pmc) : 0, ["rooms"] = SiegeRooms.Present, ["barracks"] = SiegeAreas.Level(pmc, SiegeAreas.Barracks) >= 1 });
     }
 }
 

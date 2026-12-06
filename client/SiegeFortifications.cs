@@ -21,9 +21,34 @@ namespace HideoutSiege
     {
         internal const string Tab = "Defences";
 
-        private static Type Api() => AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "HideoutInteriors")?.GetType("HideoutInteriors.HideoutInteriorsApi", false);
+        private static Type Api() => ModTypes.Find("HideoutInteriors", "HideoutInteriors.HideoutInteriorsApi");
 
         internal static bool Installed => Api() != null;
+
+        // What's placed but sits the siege out until it's built at the Security station: said on screen as it starts.
+        private static readonly List<string> unbuilt = new List<string>();
+
+        // Placed, but with nothing to put there: a sentry you haven't bought.
+        private static readonly List<string> unowned = new List<string>();
+
+        internal static void ClearUnbuilt() { unbuilt.Clear(); unowned.Clear(); }
+
+        internal static void NotOwned(string what, int count)
+        {
+            if (count > 0 && !unowned.Contains(what)) unowned.Add(what);
+        }
+
+        internal static void NotBuilt(string what, int count)
+        {
+            if (count > 0 && !unbuilt.Contains(what)) unbuilt.Add(what);
+        }
+
+        internal static string UnbuiltNote()
+        {
+            string built = unbuilt.Count == 0 ? null : Loc.T("decor.unbuilt", string.Join(", ", unbuilt));
+            string owned = unowned.Count == 0 ? null : Loc.T("decor.unowned", string.Join(", ", unowned));
+            return built == null ? owned : owned == null ? built : built + "  ·  " + owned;
+        }
 
         /// <summary>Into the Defences tab, at most <paramref name="limit"/> in a hideout. False if Hideout Interiors isn't there.</summary>
         internal static bool Offer(string key, string name, int limit, Func<GameObject> make, string olderKind)
@@ -55,7 +80,52 @@ namespace HideoutSiege
         /// The ones placed in this raid's copy of the hideout, at most <paramref name="limit"/> of them: any over that (from a
         /// layout made before there was one) are put away for the siege.
         /// </summary>
-        internal static List<Transform> Placed(string key, int limit)
+        /// <summary>Everything of this kind placed, as Hideout Interiors has it (in the hideout or a siege), unfiltered.</summary>
+        internal static List<Transform> Raw(string key)
+        {
+            try
+            {
+                if (decorOf == null) decorOf = Api()?.GetMethod("DecorOf");
+                return (decorOf?.Invoke(null, new object[] { key }) as List<Transform>)?.Where(t => t != null).ToList() ?? new List<Transform>();
+            }
+            catch (Exception) { return new List<Transform>(); }
+        }
+
+        /// <summary>Hideout Interiors' id for a placed decoration (what the server keeps who placed it against); null if it has none yet.</summary>
+        internal static string IdOf(Transform t)
+        {
+            try
+            {
+                var type = TagType();
+                var tag = t == null || type == null ? null : t.GetComponent(type);
+                string id = tag == null ? null : type.GetField("Id")?.GetValue(tag) as string;
+                return string.IsNullOrEmpty(id) ? null : id;
+            }
+            catch (Exception) { return null; }
+        }
+
+        // Looked up once: some are asked for every frame.
+        private static System.Reflection.MethodInfo decorOf;
+        private static System.Reflection.PropertyInfo decorOn;
+
+        private static Type TagType() => ModTypes.Find("HideoutInteriors", "HideoutInteriors.DecorTag");
+
+        /// <summary>Whether decor mode is open right now (false if Hideout Interiors can't say).</summary>
+        internal static bool DecorOn
+        {
+            get
+            {
+                try
+                {
+                    if (decorOn == null)
+                        decorOn = ModTypes.Find("HideoutInteriors", "HideoutInteriors.Interiors")?.GetProperty("DecorOn", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+                    return decorOn?.GetValue(null) is true;
+                }
+                catch (Exception) { return false; }
+            }
+        }
+
+        internal static List<Transform> Placed(string key, int limit, Func<Transform, bool> eligible = null)
         {
             List<Transform> all;
             try { all = (Api()?.GetMethod("DecorOf")?.Invoke(null, new object[] { key }) as List<Transform>)?.Where(t => t != null).ToList() ?? new List<Transform>(); }
@@ -68,19 +138,13 @@ namespace HideoutSiege
                 all.Remove(t);
                 Plugin.Log.LogInfo($"[siege] Your {key} at {t.position:F1} was blown up and hasn't been rebuilt: it isn't there.");
             }
+            // Ones with nothing to use (no case for them) sit out before anything's counted.
+            if (eligible != null)
+                foreach (var t in all.Where(t => !eligible(t)).ToList()) { t.gameObject.SetActive(false); all.Remove(t); }
             // Defence points: each piece costs some, and what's over sits out.
             int points = HideoutCopy.Points;
             if (points > 0)
             {
-                // The mounted gun comes out of them first: it's the one you'd choose.
-                if (!gunCounted)
-                {
-                    gunCounted = true;
-                    bool gun = false;
-                    try { gun = SiegeGun.Allowed && ((Api()?.GetMethod("DecorOf")?.Invoke(null, new object[] { SiegeGun.DecorKey }) as List<Transform>)?.Any(t => t != null) ?? false); }
-                    catch (Exception) { }
-                    if (gun) spent += Cost(SiegeGun.DecorKey);
-                }
                 int cost = Cost(key);
                 var kept = new List<Transform>();
                 foreach (var t in all)
@@ -107,13 +171,11 @@ namespace HideoutSiege
                 case SiegeSteel.DecorKey: return 3;
                 case SiegeShutters.DecorKey: return 3;
                 case SiegeShield.DecorKey: return 2;
-                case SiegeCctv.DecorKey: return 2;
+                case SiegeCctv.DecorKey: case SiegeCctv.WallKey: return 2;
                 case SiegeGun.DecorKey: return 8;
                 default: return 1;
             }
         }
-
-        private static bool gunCounted;
 
         private const float FromDoors = 1.3f;
 
@@ -159,7 +221,6 @@ namespace HideoutSiege
         {
             blockers.Clear();
             spent = 0;
-            gunCounted = false;
         }
 
         /// <summary>The ones still standing.</summary>
@@ -196,11 +257,12 @@ namespace HideoutSiege
         {
             Vector3 front = Flat(b.forward).normalized;
             float side = Vector3.Dot(from - b.position, front) >= 0f ? 1f : -1f;
-            bool steel = IsSteel(b);
-            // Sandbags are 0.4 deep about their middle; the steel's plate is at its middle, its props 0.6 behind it.
-            float face = steel ? .05f : .22f, stand = steel ? (side > 0f ? .75f : 1.05f) : .85f;
+            bool steel = IsSteel(b), shutter = SiegeShutters.IsShutter(b);
+            // Sandbags are 0.4 deep about their middle; the steel's plate is at its middle, its props 0.6 behind it; a
+            // shutter's curtain is a thin sheet down its middle.
+            float face = steel || shutter ? .05f : .22f, stand = shutter ? .8f : steel ? (side > 0f ? .75f : 1.05f) : .85f;
             Vector3 way = front * side;
-            return (b.position + way * stand, b.position + way * face + Vector3.up * (steel ? .7f : .5f), way);
+            return (b.position + way * stand, b.position + way * face + Vector3.up * (shutter ? SiegeShutters.ChargeHeight : steel ? .7f : .5f), way);
         }
 
         /// <summary>The defence a charge going off here is on, if any: only right on its face (a door's charge is never that near one).</summary>
@@ -221,6 +283,9 @@ namespace HideoutSiege
             Physics.SyncTransforms();
         }
 
+        /// <summary>The same, as the line to say it with.</summary>
+        internal static string KindKey(Transform b) => IsSteel(b) ? "kind.steel" : b.GetComponent<SiegeShield.Mark>() != null ? "kind.shield" : b.GetComponent<SiegeShutters.Mark>() != null ? "kind.shutter" : "kind.sandbags";
+
         internal static string Kind(Transform b) => IsSteel(b) ? "steel barricade" : b.GetComponent<SiegeShield.Mark>() != null ? "blast shield" : b.GetComponent<SiegeShutters.Mark>() != null ? "security shutter" : "sandbags";
 
         private static bool IsSteel(Transform b) => b.GetComponentInChildren<SteelMark>(true) != null;
@@ -229,11 +294,14 @@ namespace HideoutSiege
         internal sealed class SteelMark : MonoBehaviour { }
 
         /// <summary>The model and its look, read from the mod's models folder (see tools\defences).</summary>
-        internal static (Mesh Mesh, Material Look) Model(string name, bool normalMap, float metallic, float gloss)
+        internal static (Mesh Mesh, Material Look) Model(string name, bool normalMap, float metallic, float gloss, string textures = null)
         {
             string folder = Path.Combine(Plugin.Folder, "models");
-            var mesh = SiegeCharge.ReadMesh(Path.Combine(folder, name + ".mesh"), out _);
-            mesh.name = "Hideout Siege " + name;
+            // The mesh's own name, unless it shares its pictures with another (the shutter's frame and door both use "shutter").
+            string mesh_ = name;
+            name = textures ?? name;
+            var mesh = SiegeCharge.ReadMesh(Path.Combine(folder, mesh_ + ".mesh"), out _);
+            mesh.name = "Hideout Siege " + mesh_;
             var seed = GameObject.CreatePrimitive(PrimitiveType.Cube);
             var look = new Material(seed.GetComponent<Renderer>().sharedMaterial) { name = "Hideout Siege " + name, color = Color.white };
             Object.Destroy(seed);
@@ -312,7 +380,7 @@ namespace HideoutSiege
         private static Material look;
         private static bool loaded;
 
-        internal static void Offer() => SiegeDecor.Offer(DecorKey, "Steel barricade", Limit, () => Look("Hideout Siege steel barricade (decor)"), "Other");
+        internal static void Offer() => SiegeDecor.Offer(DecorKey, Loc.T("decor.steel"), Limit, () => Look("Hideout Siege steel barricade (decor)"), "Other");
 
         private static GameObject Look(string name)
         {
@@ -369,7 +437,7 @@ namespace HideoutSiege
         private static Material look;
         private static bool loaded;
 
-        internal static void Offer() => SiegeDecor.Offer(DecorKey, "Barbed wire", Limit, () => Look("Hideout Siege barbed wire (decor)"), "Other");
+        internal static void Offer() => SiegeDecor.Offer(DecorKey, Loc.T("decor.wire"), Limit, () => Look("Hideout Siege barbed wire (decor)"), "Other");
 
         private static GameObject Look(string name)
         {
@@ -473,7 +541,7 @@ namespace HideoutSiege
                 player.EnableSprint(false);
             }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] Barbed wire: " + e.Message); }
-            if (player.IsYourPlayer) SiegeState.Notify("Caught in the wire");
+            if (player.IsYourPlayer) SiegeState.Notify(Loc.T("notice.wire"));
             Plugin.Log.LogInfo($"[siege] {(player.IsYourPlayer ? "You're" : "A " + player.Profile.Info.Settings.Role + " is")} caught in the barbed wire at {player.Position:F1}.");
         }
 

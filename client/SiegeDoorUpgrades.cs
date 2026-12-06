@@ -6,6 +6,7 @@ using EFT;
 using EFT.Communications;
 using EFT.Hideout;
 using EFT.Interactive;
+using EFT.InventoryLogic;
 using EFT.UI;
 using HarmonyLib;
 using JsonType;
@@ -49,6 +50,8 @@ namespace HideoutSiege
             [JsonProperty("seconds")] public long Seconds;
             [JsonProperty("place")] public string Place = "door";
             [JsonProperty("repairs")] public string Repairs;
+            // One you can have again once it's done (the tablet): asked for, not built.
+            [JsonProperty("order")] public bool Order;
             [JsonProperty("cost")] public List<Cost> Cost = new List<Cost>();
             [JsonProperty("state")] public string State;
             [JsonProperty("completeAt")] public long CompleteAt;
@@ -60,7 +63,19 @@ namespace HideoutSiege
             [JsonProperty("upgrades")] public List<Upgrade> Upgrades = new List<Upgrade>();
             [JsonProperty("damage")] public List<SiegeDamagePart> Damage = new List<SiegeDamagePart>();
             [JsonProperty("points")] public int Points;
+            // Whether the siege's rooms can be built.
+            [JsonProperty("rooms")] public bool Rooms;
+            [JsonProperty("barracks")] public bool Barracks;
         }
+
+        /// <summary>The Barracks is built (asked of the server, as it's not known outside the hideout).</summary>
+        internal static bool BarracksBuilt()
+        {
+            if (fetchedAt < 0f || Time.unscaledTime - fetchedAt > 30f) Fetch();
+            return reply.Barracks;
+        }
+
+        private static float fetchedAt = -1f;
 
         private static Reply reply = new Reply();
         private static readonly List<GameObject> zones = new List<GameObject>();
@@ -70,7 +85,7 @@ namespace HideoutSiege
 
         private static bool Fetch()
         {
-            try { reply = JsonConvert.DeserializeObject<Reply>(RequestHandler.PostJson(SiegeIds.RouteProjects, "{}")) ?? new Reply(); return true; }
+            try { reply = JsonConvert.DeserializeObject<Reply>(RequestHandler.PostJson(SiegeIds.RouteProjects, SiegeBackend.Hello)) ?? new Reply(); fetchedAt = Time.unscaledTime; return true; }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't ask what you've built for the siege: " + e.Message); reply = new Reply(); return false; }
         }
 
@@ -83,7 +98,7 @@ namespace HideoutSiege
             Fetch();
             bool doorBroken = reply.Damage.Any(d => d.Kind == "frontdoor");
             int door = doorBroken ? 0 : reply.Upgrades.Where(u => u.Place == "door").TakeWhile(u => u.State == "built" || (u.State == "building" && u.CompleteAt > 0 && u.CompleteAt <= Now)).Count();
-            var unlocks = reply.Upgrades.Where(u => u.Place == "security" && (u.State == "built" || (u.State == "building" && u.CompleteAt > 0 && u.CompleteAt <= Now))).Select(u => u.Id).ToList();
+            var unlocks = reply.Upgrades.Where(u => u.Place != "door" && u.Place != "repair" && !u.Order && (u.State == "built" || (u.State == "building" && u.CompleteAt > 0 && u.CompleteAt <= Now))).Select(u => u.Id).ToList();
             return (door, unlocks, reply.Damage, reply.Points);
         }
 
@@ -107,8 +122,7 @@ namespace HideoutSiege
             var style = GameObject.Find("STYLE");
             if (style == null) return;
             Fetch();
-            Vector3 inward = -SiegeBreach.Outward;
-            Zone("door", style.scene, SiegeBreach.Doorway + inward * .45f + Vector3.up * 1.1f, Quaternion.LookRotation(SiegeBreach.Outward), new Vector3(1.3f, 2.2f, .6f));
+            // The front door's repair and upgrades are at the Security station, with the rest.
             // In front of the Security station's own things, so its panel's still yours to open.
             var security = Object.FindObjectsOfType<HideoutArea>().FirstOrDefault(a => a.AreaTemplate != null && a.AreaTemplate.Type == EAreaType.Security);
             if (security != null)
@@ -121,22 +135,24 @@ namespace HideoutSiege
             Plugin.Log.LogInfo($"[siege] The siege's builds are in the hideout: {reply.Upgrades.Count(u => Current(u, out _) == "built")} of {reply.Upgrades.Count} built, {reply.Damage.Count} things to repair, {reply.Points} defence points.");
         }
 
-        private static void Zone(string place, UnityEngine.SceneManagement.Scene scene, Vector3 at, Quaternion facing, Vector3 size)
+        internal static void Zone(string place, UnityEngine.SceneManagement.Scene scene, Vector3 at, Quaternion facing, Vector3 size, Transform parent = null)
         {
             var zone = new GameObject("Hideout Siege builds: " + place) { layer = LayerMask.NameToLayer("Interactive") };
             UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(zone, scene);
             zone.transform.SetPositionAndRotation(at, facing);
+            if (parent != null) zone.transform.SetParent(parent, true);
             var box = zone.AddComponent<BoxCollider>();
             box.isTrigger = true;
             box.size = size;
             zone.AddComponent<SiegeDoorInteractive>().Place = place;
-            zones.Add(zone);
+            // The front door's and the Security station's are made once a visit; a room's or the sentry's go with it.
+            if (parent == null) zones.Add(zone);
         }
 
         private static bool Actions(GamePlayerOwner owner, IInteractive interactive, ref AvailableInteractionState __result)
         {
             if (!(interactive is SiegeDoorInteractive here)) return true;
-            try { __result = here.Place == "security" ? AtSecurity() : AtDoor(); }
+            try { __result = here.Place == "door" ? AtDoor() : AtSecurity(here.Place); }
             catch (Exception e)
             {
                 Plugin.Log.LogError("[siege] The siege's build prompt failed: " + e);
@@ -152,30 +168,40 @@ namespace HideoutSiege
             if (repair != null && reply.Damage.Any(d => d.Kind == "frontdoor")) Offer(state, repair, true);
             var doors = reply.Upgrades.Where(u => u.Place == "door").ToList();
             Upgrade next = doors.FirstOrDefault(u => Current(u, out _) != "built");
-            if (doors.Count == 0) Info(state, "Front door: can't reach the siege's server mod");
-            else if (next == null) Info(state, "Front door: fully reinforced");
+            if (doors.Count == 0) Info(state, Loc.T("build.doorNoServer"));
+            else if (next == null) Info(state, Loc.T("build.doorDone"));
             else Offer(state, next, state.Actions.Count == 0);
             state.InitSelected();
             return state;
         }
 
-        // The repairs first, then each unlock: what's built, what's being built, and what you can build next.
-        private static AvailableInteractionState AtSecurity()
+        // The repairs first (at the Security station), then each unlock built here: what's built, what's being built, and
+        // what you can build next. The Surveillance and Shutter control rooms have their own.
+        private static AvailableInteractionState AtSecurity(string place = "security")
         {
             var state = new AvailableInteractionState();
-            foreach (var repair in reply.Upgrades.Where(u => u.Place == "repair" && u.Repairs != "frontdoor" && reply.Damage.Any(d => d.Kind == u.Repairs)))
-                Offer(state, repair, false);
-            var unlocks = reply.Upgrades.Where(u => u.Place == "security").ToList();
-            if (unlocks.Count == 0) Info(state, "Siege unlocks: can't reach the siege's server mod");
+            if (place == "security")
+            {
+                // The front door first: its repair if they blew it, then its next upgrade.
+                var fix = reply.Upgrades.FirstOrDefault(u => u.Repairs == "frontdoor");
+                if (fix != null && reply.Damage.Any(d => d.Kind == "frontdoor")) Offer(state, fix, false);
+                var nextDoor = reply.Upgrades.Where(u => u.Place == "door").FirstOrDefault(u => Current(u, out _) != "built");
+                if (nextDoor != null) Offer(state, nextDoor, false);
+            }
+            if (place == "security")
+                foreach (var repair in reply.Upgrades.Where(u => u.Place == "repair" && u.Repairs != "frontdoor" && reply.Damage.Any(d => d.Kind == u.Repairs)))
+                    Offer(state, repair, false);
+            var unlocks = reply.Upgrades.Where(u => u.Place == place).ToList();
+            if (unlocks.Count == 0) Info(state, Loc.T("build.unlocksNoServer"));
             var built = unlocks.Where(u => Current(u, out _) == "built").Select(u => u.Name).ToList();
-            if (built.Count > 0) Info(state, "Built: " + string.Join(", ", built));
+            if (built.Count > 0) Info(state, Loc.T("build.built", string.Join(", ", built)));
             int offered = 0;
             foreach (var u in unlocks.Where(u => Current(u, out _) != "built"))
             {
                 // A few at a time: the list would run off the screen.
-                if (Current(u, out _) == "building" || offered < 3) { Offer(state, u, false); if (Current(u, out _) != "building") offered++; }
+                if (Current(u, out _) == "building" || offered < 3 || u.Order) { Offer(state, u, false); if (Current(u, out _) != "building" && !u.Order) offered++; }
             }
-            Info(state, $"Defence points: {reply.Points}");
+            Info(state, Loc.T("build.points", reply.Points));
             state.InitSelected();
             return state;
         }
@@ -185,13 +211,13 @@ namespace HideoutSiege
         {
             if (Current(next, out long completeAt) == "building")
             {
-                Info(state, completeAt > 0 ? $"{next.Name}: being built, {Duration(completeAt - Now)} left" : $"{next.Name}: being built");
+                Info(state, completeAt > 0 ? Loc.T("build.beingBuiltLeft", next.Name, Duration(completeAt - Now)) : Loc.T("build.beingBuilt", next.Name));
                 return;
             }
             ItemRequirement[] cost = Requirements(next);
             bool can = next.Locked == null && cost.All(r => r.Fulfilled);
-            state.Actions.Add(new InteractionAction { Name = (next.Repairs != null ? "" : "Build ") + next.Name.ToLowerInvariant(), Disabled = !can, Action = () => Build(next) });
-            if (next.Locked != null) { Info(state, "  Locked: " + next.Locked); if (!full) return; }
+            state.Actions.Add(new InteractionAction { Name = next.Repairs != null || next.Order ? next.Name.ToLower() : Loc.T("build.build", next.Name.ToLower()), Disabled = !can, Action = () => Build(next) });
+            if (next.Locked != null) { Info(state, "  " + Loc.T("build.locked", next.Locked)); if (!full) return; }
             Info(state, "  " + string.Join(", ", cost.Select(r => $"{r.ItemName} {Count(r.UserItemsCount)}/{Count(r.IntCount)}")) + "  ·  " + Duration(next.Seconds));
             if (full) Info(state, next.Description);
         }
@@ -201,7 +227,7 @@ namespace HideoutSiege
         {
             completeAt = upgrade.CompleteAt;
             // A repair the hideout remembers as done but the server says is wanted again: something's broken it since.
-            var records = upgrade.Repairs == null && Singleton<HideoutRepresentation>.Instantiated ? Singleton<HideoutRepresentation>.Instance.ImprovementController?._improvementDataBy : null;
+            var records = upgrade.Repairs == null && !upgrade.Order && Singleton<HideoutRepresentation>.Instantiated ? Singleton<HideoutRepresentation>.Instance.ImprovementController?._improvementDataBy : null;
             if (records != null && records.TryGetValue(upgrade.Id, out ImprovementData data))
             {
                 completeAt = data.CompleteTimestamp;
@@ -226,19 +252,19 @@ namespace HideoutSiege
                 HideoutRepresentation hideout = Singleton<HideoutRepresentation>.Instance;
                 ItemRequirement[] cost = Requirements(upgrade);
                 if (upgrade.Locked != null) { NotificationManager.DisplayWarningNotification(upgrade.Locked); return; }
-                if (!cost.All(r => r.Fulfilled)) { NotificationManager.DisplayWarningNotification("You don't have everything it needs in your stash."); return; }
+                if (!cost.All(r => r.Fulfilled)) { NotificationManager.DisplayWarningNotification(Loc.T("build.missing")); return; }
                 var handover = hideout.GetItemReferences(cost).Select(r => new ItemToHandover(r.Item, r.Count)).ToList();
                 hideout._session.StartImprovement(upgrade.Id, EAreaType.Stash, handover);
                 upgrade.State = "building";
                 upgrade.CompleteAt = Now + upgrade.Seconds;
                 refetchAt = Time.unscaledTime + 3f;
-                NotificationManager.DisplayMessageNotification($"{upgrade.Name}: ready in {Duration(upgrade.Seconds)}.");
+                NotificationManager.DisplayMessageNotification(Loc.T("build.started", upgrade.Name, Duration(upgrade.Seconds)));
                 Plugin.Log.LogInfo($"[siege] Started {upgrade.Name.ToLowerInvariant()} with {handover.Count} item stack(s) from the stash.");
             }
             catch (Exception e)
             {
                 Plugin.Log.LogError("[siege] Couldn't start building it: " + e);
-                NotificationManager.DisplayWarningNotification("Couldn't start building it (see the log).");
+                NotificationManager.DisplayWarningNotification(Loc.T("build.failed"));
             }
         }
 
@@ -250,7 +276,7 @@ namespace HideoutSiege
         private static string Duration(long seconds)
         {
             TimeSpan t = TimeSpan.FromSeconds(Math.Max(0, seconds));
-            return t.TotalHours >= 1 ? $"{(int)t.TotalHours} h {t.Minutes:00} min" : t.TotalMinutes >= 1 ? $"{t.Minutes} min" : $"{t.Seconds} s";
+            return t.TotalHours >= 1 ? Loc.T("time.hoursMinutes", (int)t.TotalHours, t.Minutes.ToString("00")) : t.TotalMinutes >= 1 ? Loc.T("time.minutes", t.Minutes) : Loc.T("time.seconds", t.Seconds);
         }
     }
 
@@ -276,14 +302,19 @@ namespace HideoutSiege
             var random = new System.Random(7);
             foreach (var part in damage)
             {
-                Vector3 at = part.At;
-                if (Physics.Raycast(at + Vector3.up * .5f, Vector3.down, out var floor, 3f, EFTHardSettings.Instance.MOVEMENT_MASK, QueryTriggerInteraction.Ignore)) at = floor.point;
-                var mark = GameObject.CreatePrimitive(PrimitiveType.Quad);
-                Object.Destroy(mark.GetComponent<Collider>());
-                mark.transform.SetParent(root.transform, false);
-                mark.transform.SetPositionAndRotation(at + Vector3.up * .01f, Quaternion.Euler(90f, (float)random.NextDouble() * 360f, 0f));
-                mark.transform.localScale = Vector3.one * (part.Kind == "defence" ? 1.4f : 2.2f);
-                mark.GetComponent<MeshRenderer>().sharedMaterial = scorch;
+                // On the floor, or not at all: one left at the height it was broken at hung across the doorway.
+                if (!Physics.Raycast(part.At + Vector3.up * .5f, Vector3.down, out var floor, 3f, EFTHardSettings.Instance.MOVEMENT_MASK, QueryTriggerInteraction.Ignore)) continue;
+                Vector3 at = floor.point;
+                // The front door gets rubble, not a dark patch in front of it.
+                if (part.Kind != "frontdoor")
+                {
+                    var mark = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                    Object.Destroy(mark.GetComponent<Collider>());
+                    mark.transform.SetParent(root.transform, false);
+                    mark.transform.SetPositionAndRotation(at + Vector3.up * .01f, Quaternion.Euler(90f, (float)random.NextDouble() * 360f, 0f));
+                    mark.transform.localScale = Vector3.one * (part.Kind == "defence" ? 1.4f : 2.2f);
+                    mark.GetComponent<MeshRenderer>().sharedMaterial = scorch;
+                }
                 for (int i = 0; i < (part.Kind == "defence" ? 6 : 12); i++)
                 {
                     var rock = new GameObject("rubble");

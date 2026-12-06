@@ -61,7 +61,7 @@ namespace HideoutSiege
 
         internal static int Reinforcing(int wave, int size)
         {
-            if (!Plugin.Reinforcements.Value || wave < 1 || size < 2 || Random.value >= ReinforceChance) return 0;
+            if (!Plugin.Reinforcements.Value || wave < 1 || size < 2 || (!SiegeDirector.TestAlways && Random.value >= ReinforceChance)) return 0;
             return Mathf.Max(1, Mathf.RoundToInt(size * .25f));
         }
     }

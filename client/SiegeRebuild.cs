@@ -59,21 +59,21 @@ namespace HideoutSiege
         internal static EFT.UI.AvailableInteractionState ActionsFor(SiegeRebuildSpot spot, GamePlayerOwner owner)
         {
             var state = new EFT.UI.AvailableInteractionState();
-            string what = spot.Steel ? "steel barricade" : "sandbags";
+            string what = Loc.T(spot.Steel ? "kind.steel" : "kind.sandbags");
             int needs = spot.Steel ? 2 : 1;
             if (SiegeState.Phase != SiegePhase.Intermission)
             {
-                state.Actions.Add(new EFT.UI.InteractionAction { Name = $"Rebuild the {what}: between waves", Disabled = true, Action = () => { } });
+                state.Actions.Add(new EFT.UI.InteractionAction { Name = Loc.T("rebuild.betweenWaves", what), Disabled = true, Action = () => { } });
                 return state;
             }
             var have = Carried(owner.Player);
             state.Actions.Add(new EFT.UI.InteractionAction
             {
-                Name = $"Rebuild the {what} ({needs} building material{(needs > 1 ? "s" : "")}, you have {have.Count})",
+                Name = Loc.T(needs > 1 ? "rebuild.offerMany" : "rebuild.offerOne", what, needs, have.Count),
                 Disabled = have.Count < needs,
                 Action = () => Rebuild(spot, owner.Player, needs),
             });
-            state.Actions.Add(new EFT.UI.InteractionAction { Name = "Nails, bolts, screws, metal spare parts or insulating tape", Disabled = true, Action = () => { } });
+            state.Actions.Add(new EFT.UI.InteractionAction { Name = Loc.T("rebuild.materials"), Disabled = true, Action = () => { } });
             return state;
         }
 
@@ -103,13 +103,7 @@ namespace HideoutSiege
             SiegeDirector.Instance?.Rebuilt(Parse(where));
         }
 
-        private static Vector3 Parse(string where)
-        {
-            var p = where.Split('|');
-            var c = System.Globalization.CultureInfo.InvariantCulture;
-            return p.Length >= 3 && float.TryParse(p[0], System.Globalization.NumberStyles.Float, c, out float x) && float.TryParse(p[1], System.Globalization.NumberStyles.Float, c, out float y)
-                && float.TryParse(p[2], System.Globalization.NumberStyles.Float, c, out float z) ? new Vector3(x, y, z) : Vector3.zero;
-        }
+        private static Vector3 Parse(string where) => SiegeState.TryPoint(where.Split('|'), 0, out var at) ? at : Vector3.zero;
 
         /// <summary>Every frame in every game: one the host's said is rebuilt is back.</summary>
         internal static void Update()
@@ -128,7 +122,7 @@ namespace HideoutSiege
             SiegePush.NotShutOut();
             spots.Remove(spot);
             Object.Destroy(spot.gameObject);
-            SiegeState.Notify("Rebuilt", 2f);
+            SiegeState.Notify(Loc.T("rebuild.done"), 2f);
             Plugin.Log.LogInfo($"[siege] A defence at {at:F1} is rebuilt.");
         }
     }

@@ -110,7 +110,7 @@ namespace HideoutSiege
         // Hideout Extensions' rooms, found by name so the siege works without it.
         private static object Api(string member)
         {
-            var type = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "HideoutExtensions")?.GetType("HideoutExtensions.HideoutExtensionsApi", false);
+            var type = ModTypes.Find("HideoutExtensions", "HideoutExtensions.HideoutExtensionsApi");
             return type?.GetProperty(member)?.GetValue(null);
         }
 
@@ -182,6 +182,7 @@ namespace HideoutSiege
                                 Vector3 face = start + along * t;
                                 Vector3 hole = face + outward * (Gap / 2f);
                                 if (doorways.Any(d => Flat(d - hole).sqrMagnitude < FromDoorways * FromDoorways)) { No("by a doorway"); continue; }
+                                if (!ClearInFront(face, along, outward, room.Floor)) { No("something in front of it"); continue; }
                                 Vector3 near = face + outward * Gap, far = near + outward * length;
                                 Vector3 side = along * (TunnelWidth / 2f);
                                 Vector3 a = near - side, b = far + side;
@@ -230,8 +231,8 @@ namespace HideoutSiege
                 var json = new JObject
                 {
                     ["id"] = TunnelId,
-                    ["name"] = "Siege tunnel",
-                    ["description"] = "Dug to the hideout's wall by the attackers.",
+                    ["name"] = Loc.T("tunnel.name"),
+                    ["description"] = Loc.T("tunnel.description"),
                     ["room"] = new JObject
                     {
                         ["min"] = new JArray(floorRect.xMin, floorRect.yMin), ["max"] = new JArray(floorRect.xMax, floorRect.yMax),
@@ -245,8 +246,7 @@ namespace HideoutSiege
                         ["width"] = HoleWidth, ["height"] = HoleHeight, ["open"] = true,
                     },
                 };
-                var add = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "HideoutExtensions")
-                    ?.GetType("HideoutExtensions.HideoutExtensionsApi", false)?.GetMethod("AddRaidRoom");
+                var add = ModTypes.Find("HideoutExtensions", "HideoutExtensions.HideoutExtensionsApi")?.GetMethod("AddRaidRoom");
                 if (add == null) { Plugin.Log.LogInfo("[siege] This Hideout Extensions can't add a tunnel (it needs 1.3 or later)."); return; }
                 string refused = add.Invoke(null, new object[] { json.ToString(Formatting.None) }) as string;
                 if (refused != null) { Plugin.Log.LogWarning("[siege] The tunnel couldn't go in: " + refused); return; }
@@ -308,6 +308,27 @@ namespace HideoutSiege
             catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't work out the cultist gate: " + e); }
             try { if (tunnelBuilt) Plug(); }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't wall the tunnel up: " + e); }
+            try { if (TunnelUsable) CheckTunnelJoinsUp(); }
+            catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't check the tunnel's way through: " + e.Message); }
+        }
+
+        // Through the tunnel's room to the main room, on the floor they walk. Where that's broken (a doorway they can't get
+        // through), they'd be stuck in the room and only got out by being moved through a wall: nobody comes that way.
+        private static void CheckTunnelJoinsUp()
+        {
+            Vector3 main = SiegeBreach.Doorway - SiegeBreach.Outward * 3f;
+            if (!NavMesh.SamplePosition(TunnelInside, out var from, 2f, NavMesh.AllAreas) || !NavMesh.SamplePosition(main, out var to, 2f, NavMesh.AllAreas))
+            {
+                Plugin.Log.LogWarning($"[siege] The tunnel's room or the main room isn't on the floor they walk ({TunnelInside:F1}, {main:F1}): nobody comes the second way.");
+                TunnelHolding.Clear();
+                return;
+            }
+            var path = new NavMeshPath();
+            NavMesh.CalculatePath(from.position, to.position, NavMesh.AllAreas, path);
+            if (path.status == NavMeshPathStatus.PathComplete) { Plugin.Log.LogInfo($"[siege] From the tunnel to the main room: {path.corners.Length} turns."); return; }
+            Vector3 end = path.corners.Length > 0 ? path.corners[path.corners.Length - 1] : from.position;
+            Plugin.Log.LogWarning($"[siege] From the tunnel there's no walk to the main room (it gets as far as {end:F2}): nobody comes the second way this siege.");
+            TunnelHolding.Clear();
         }
 
         // The cultist room has two doors: the one off the stairs and the one further in. They wait past the far one, shut,
@@ -377,6 +398,23 @@ namespace HideoutSiege
             return string.Join("/", parts);
         }
 
+        /// <summary>
+        /// Whether the floor in front of a place on a room's wall was walked (with your defences out): its middle at every depth
+        /// to 1.5 m, and a side of it. A hole dug behind a desk or a rack (one of the siege's own rooms went in in front of one,
+        /// and nobody came the second way) isn't one anybody walks into.
+        /// </summary>
+        private static bool ClearInFront(Vector3 face, Vector3 along, Vector3 outward, float floor)
+        {
+            foreach (float depth in new[] { .7f, 1.1f, 1.5f })
+            {
+                Vector3 p = face - outward * depth;
+                p.y = floor;
+                if (!SiegeMap.Walked(p)) return false;
+                if (!SiegeMap.Walked(p + along * .5f) && !SiegeMap.Walked(p - along * .5f)) return false;
+            }
+            return true;
+        }
+
         // The hole, filled with a block of the room's wall: solid to walk into and to shoot, and to the attackers' routes.
         private static void Plug()
         {
@@ -388,6 +426,10 @@ namespace HideoutSiege
                 var inside = SiegeMap.Walkable.Where(p => tunnelFloor.Contains(new Vector2(p.x, p.z))).ToList();
                 int roomSide = SiegeMap.Walkable.Count(p => (Flat(p - TunnelInside)).sqrMagnitude < 2f * 2f);
                 Plugin.Log.LogWarning($"[siege] Nowhere to wait in the tunnel: {inside.Count} walked cells in it" + (inside.Count > 0 ? $" at {inside.Min(p => p.y):F2} to {inside.Max(p => p.y):F2} (tunnel floor {tunnelY:F2}, bank {tunnelBank:F1} m in)" : "") + $", {roomSide} in the room by the hole.");
+                // And what stands between the tunnel and the room, by name.
+                if (inside.Count == 0)
+                    try { Plugin.Log.LogInfo(SiegeMap.WhyNot(tunnelFloor, tunnelY, "tunnel")); }
+                    catch (Exception e) { Plugin.Log.LogWarning("[map] Couldn't say why not: " + e.Message); }
             }
             Material wall = WallMaterial();
             plug = GameObject.CreatePrimitive(PrimitiveType.Cube);

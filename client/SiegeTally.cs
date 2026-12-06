@@ -16,29 +16,73 @@ namespace HideoutSiege
         internal const string Turret = "turret", Teammates = "teammates";
         private static readonly Dictionary<string, int> kills = new Dictionary<string, int>();
 
-        internal static void Reset() => kills.Clear();
+        // A bot a sentry's round has just hit (by profile id): whose sentry it was and until when, so a kill that follows (bleeding
+        // out) is still the sentry's, and its placer's.
+        private static readonly Dictionary<string, (string Placer, float Until)> marked = new Dictionary<string, (string, float)>();
 
-        /// <summary>An attacker's down: whoever hurt him last gets it.</summary>
-        internal static void Killed(IPlayer by)
+        internal static void Reset()
         {
-            string who = by == null ? Turret : by.IsAI ? (SiegeCompat.PitFollower(by) ? Teammates : null) : by.ProfileId;
-            if (who == null) return;
+            kills.Clear();
+            marked.Clear();
+        }
+
+        private static void Count(string who)
+        {
             kills.TryGetValue(who, out int n);
             kills[who] = n + 1;
             SiegeState.Set("kills", string.Join(",", kills.Select(p => p.Key + ":" + p.Value)));
         }
 
+        /// <summary>An attacker was hit: if it was a sentry that fired the round, he's marked for a second.</summary>
+        internal static void Hit(Player bot, EFT.Ballistics.DamageInfo info)
+        {
+            string placer = SiegeTurret.FiredBy(info.Weapon);
+            if (placer == null || bot == null) return;
+            float now = Time.time;
+            foreach (var old in marked.Where(p => p.Value.Until < now).Select(p => p.Key).ToList()) marked.Remove(old);
+            marked[bot.ProfileId] = (placer, now + 1f);
+        }
+
+        /// <summary>
+        /// An attacker's down: whoever hurt him last gets it. A sentry's kill (its round was the one, or it hit him within the last
+        /// second) is its placer's, wherever the placer is or even if they're dead, and the sentries' too.
+        /// </summary>
+        internal static void Killed(IPlayer by, Player victim = null, EFT.Ballistics.DamageInfo info = default)
+        {
+            string sentry = SiegeTurret.FiredBy(info.Weapon);
+            if (sentry == null && victim != null && marked.TryGetValue(victim.ProfileId, out var mark) && Time.time <= mark.Until) sentry = mark.Placer;
+            if (victim != null) marked.Remove(victim.ProfileId);
+            if (sentry != null)
+            {
+                if (sentry.Length > 0) Count(sentry);
+                Count(Turret);
+                Plugin.Log.LogInfo($"[siege] A sentry's kill: {(sentry.Length > 0 ? "counted for " + sentry + " and" : "no placer known,")} for the sentries.");
+                return;
+            }
+            string who = by == null ? Turret : by.IsAI ? (SiegeCompat.PitFollower(by) ? Teammates : null) : by.ProfileId;
+            if (who == null) return;
+            Count(who);
+        }
+
         /// <summary>Kills by player, as the host last said.</summary>
         internal static Dictionary<string, int> ByPlayer()
         {
+            // Asked every frame (the HUD's kill line, the after-action count): read again only when the host's count changes.
+            string said = SiegeState.Get("kills");
+            if (said == byPlayerRead) return byPlayer;
             var all = new Dictionary<string, int>();
-            foreach (string part in SiegeState.Get("kills").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+            foreach (string part in said.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 int at = part.LastIndexOf(':');
                 if (at > 0 && int.TryParse(part.Substring(at + 1), out int n)) all[part.Substring(0, at)] = n;
             }
+            byPlayerRead = said;
+            byPlayer = all;
             return all;
         }
+
+        private static string byPlayerRead = "";
+        private static Dictionary<string, int> byPlayer = new Dictionary<string, int>();
 
         internal static int Mine()
         {
@@ -53,7 +97,7 @@ namespace HideoutSiege
     /// </summary>
     internal static class SiegeMarkers
     {
-        private const float ShownFor = 10f;
+        private const float ShownFor = 10f, NamedFor = 3f;
         private static int count;
         private static string shown = "";
         private static float since;
@@ -72,13 +116,14 @@ namespace HideoutSiege
         internal static void Breach(Vector3 at, string what)
         {
             count++;
-            SiegeState.Set("breach", $"{count}|{at.x:F2}|{at.y:F2}|{at.z:F2}|{what}");
+            SiegeState.Set("breach", FormattableString.Invariant($"{count}|{at.x:F2}|{at.y:F2}|{at.z:F2}|{what}"));
             Net.Broadcast();
         }
 
         /// <summary>Over the one who has your stolen gun, while he's in sight: what he's carrying.</summary>
         internal static void Carrier(float w, float h, float unit)
         {
+            if (!Plugin.CarrierMarker.Value) return;
             string said = SiegeState.Get("carrier");
             int bar = said.IndexOf('|');
             if (bar < 0) return;
@@ -96,7 +141,7 @@ namespace HideoutSiege
             if (Physics.Linecast(eye, head - Vector3.up * .3f, EFTHardSettings.Instance.MOVEMENT_MASK, QueryTriggerInteraction.Ignore)) return;
             if (label == null) label = SiegeUi.Style(TextAnchor.MiddleCenter, true);
             float sx = screen.x * w / camera.pixelWidth, sy = h - screen.y * h / camera.pixelHeight;
-            SiegeUi.Text(new Rect(sx - 150f * unit, sy - 10f * unit, 300f * unit, 20f * unit), "YOUR " + said.Substring(bar + 1), label, 13f * unit, new Color(1f, .8f, .35f, .95f));
+            SiegeUi.Text(new Rect(sx - 150f * unit, sy - 10f * unit, 300f * unit, 20f * unit), Loc.T("hud.yourGun", said.Substring(bar + 1)), label, 13f * unit, new Color(1f, .8f, .35f, .95f));
         }
 
         internal static void Draw(float w, float h, float unit)
@@ -107,11 +152,7 @@ namespace HideoutSiege
                 shown = now;
                 since = Time.time;
                 var parts = now.Split('|');
-                if (parts.Length < 5 || !float.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float x)
-                    || !float.TryParse(parts[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float y)
-                    || !float.TryParse(parts[3], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float z))
-                { since = -100f; return; }
-                where = new Vector3(x, y, z);
+                if (parts.Length < 5 || !SiegeState.TryPoint(parts, 1, out where)) { since = -100f; return; }
                 name = parts[4];
             }
             if (!Plugin.BreachMarkers.Value || Time.time - since > ShownFor || string.IsNullOrEmpty(shown)) return;
@@ -138,8 +179,10 @@ namespace HideoutSiege
             float dot = 14f * unit;
             GUI.color = new Color(SiegeUi.Red.r, SiegeUi.Red.g, SiegeUi.Red.b, pulse * fade);
             GUI.DrawTexture(new Rect(sx - dot / 2f, sy - dot / 2f, dot, dot), SiegeUi.Dot);
-            float metres = Vector3.Distance(me.Position, where);
-            SiegeUi.Text(new Rect(sx - 150f * unit, sy + 10f * unit, 300f * unit, 20f * unit), $"{name}  {metres:F0} M", label, 14f * unit, new Color(1f, .55f, .45f, fade));
+            // What it is for the first few seconds, then only how far.
+            string metres = Vector3.Distance(me.Position, where).ToString("F0");
+            string said = Time.time - since < NamedFor ? Loc.T("marker.distance", Loc.Upper(name), metres) : Loc.T("marker.metres", metres);
+            SiegeUi.Text(new Rect(sx - 150f * unit, sy + 10f * unit, 300f * unit, 20f * unit), said, label, 14f * unit, new Color(1f, .55f, .45f, fade));
         }
     }
 }

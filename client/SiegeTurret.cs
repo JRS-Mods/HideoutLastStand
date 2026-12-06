@@ -10,57 +10,91 @@ using UnityEngine;
 namespace HideoutSiege
 {
     /// <summary>
-    /// The mounted gun minds the door by itself while nobody's on it. It swings to the nearest attacker it can see in front of
-    /// it, takes a moment to settle, and fires short bursts of real 12.7 mm from a box of its own, topped up every break; it
-    /// won't fire with a defender in the way. Anyone can still take it over with Operate. The host's gun does the shooting;
-    /// everyone else hears the bursts and sees the flashes and tracers.
+    /// An automated sentry minds its corner by itself while nobody's on it. It swings to the nearest attacker it can see inside
+    /// its arc (the way it faces, as far each side as its tripod turns), takes a moment to settle, and fires short bursts of
+    /// the 7.62x54R rounds in the box in its case, with no more once they're gone; it won't fire with a defender in the way.
+    /// Anyone can still take it over with Operate. The host's guns do the shooting; everyone else hears the bursts and sees the
+    /// flashes and tracers. There can be several, each numbered in the order they were placed.
     /// </summary>
     internal sealed class SiegeTurret : MonoBehaviour
     {
-        // Left to itself it's a deterrent, not a wave-clearer: slow to swing and settle, short bursts that scatter, and a box
-        // that runs dry partway through a wave. Someone on it does far better.
+        // Left to itself it's a deterrent, not a wave-clearer: slow to swing and settle, short bursts that scatter, and a case
+        // that runs dry. Someone on it does far better.
         private const float TurnSpeed = 55f, AimedWithin = 2.5f, Spread = 1.8f, ShotGap = .1f, BurstPause = 1.3f;
-        // The Security station's overhaul: further, more rounds, and quicker to settle on a target.
+        // The Security station's overhaul: further, and quicker to settle on a target.
         private static bool Overhauled => HideoutCopy.Unlocked(SiegeUnlocks.GunOverhaul);
-        private static float Range => Overhauled ? 32f : 24f;
+        private static float Range => SiegeGun.Range(Overhauled);
         private static float Settle => Overhauled ? .5f : 1f;
-        private static int PerWave => Overhauled ? 60 : 30;
         // It keeps on one attacker while it can see any of them, or saw them less than Memory ago (someone ducking behind cover
         // for a moment), so the nearest changing hands or a peek doesn't start the settling over.
-        private const float LookEvery = .2f, ReturnAfter = 2.5f, MostPitch = 25f, Memory = 1.2f;
+        private const float LookEvery = .2f, ReturnAfter = 2.5f, Memory = 1.2f, SayEvery = 8f;
+        // How far up or down it can point, from level.
+        internal const float MostPitch = 25f;
         private const int Burst = 4;
 
-        private static SiegeTurret current;
+        private static readonly List<SiegeTurret> all = new List<SiegeTurret>();
         private StationaryWeapon gun;
+        private int index;
         private Transform muzzle, weapon;
         private Quaternion restRotation;
         private Vector3 restPosition, pivot, restAim, aim;
         private float yawLimit;
-        private Ammo round;
+        // What's in its case, by round, in the order they'll be used; and what it's fired.
+        private readonly List<string> order = new List<string>();
+        private readonly Dictionary<string, int> stock = new Dictionary<string, int>(), used = new Dictionary<string, int>();
+        private readonly Dictionary<string, Ammo> rounds = new Dictionary<string, Ammo>();
         private BotOwner target;
         private Transform aimBone;
         private Vector3 lastPoint;
-        private bool inSight;
-        private float seenSince, nextShot, nextLook, lastSeen;
+        private bool inSight, firedYet;
+        private float seenSince, nextShot, nextLook, lastSeen, nextSay, lastFired = -100f;
+        // Whose it is: the player who put it down. Its shots are theirs (as their Player if they're in the raid) and so are its kills.
+        private string placer;
         private readonly RaycastHit[] hits = new RaycastHit[16];
-        private int burstLeft = Burst, rounds = PerWave;
+        private int burstLeft = Burst;
+        // Why the last look found nobody, for the log.
+        private int seen, tooFar, outOfArc, blocked, covered;
         private AudioSource sound;
         private Light flash;
         private float flashUntil;
 
-        internal static void Attach(GameObject spawned, StationaryWeapon gun, Vector3 aimAt)
+        // Rounds left in its case, kept as it fires: asked every frame it has someone in its sights.
+        private int left;
+        private int Left => left;
+
+        /// <summary>What each gun (by number) has fired so far, by round.</summary>
+        internal static Dictionary<int, Dictionary<string, int>> Fired() =>
+            all.Where(t => t.used.Count > 0).ToDictionary(t => t.index, t => new Dictionary<string, int>(t.used));
+
+        /// <summary>How many rounds the gun with this number has in its case now.</summary>
+        internal static int LeftIn(int number) => all.FirstOrDefault(t => t.index == number)?.Left ?? 0;
+
+        /// <summary>
+        /// <paramref name="number"/> counts from 0 in the order the guns were placed. <paramref name="loaded"/> is what's in its
+        /// case, by round (nothing on another player's game: only the host's gun shoots).
+        /// </summary>
+        internal static void Attach(int number, GameObject spawned, StationaryWeapon gun, Vector3 aimAt, Dictionary<string, int> loaded, string placedBy = null)
         {
             var turret = spawned.AddComponent<SiegeTurret>();
+            turret.index = number;
+            turret.placer = placedBy;
+            foreach (var pair in loaded ?? new Dictionary<string, int>())
+                if (pair.Value > 0) { turret.order.Add(pair.Key); turret.stock[pair.Key] = pair.Value; turret.left += pair.Value; }
             turret.gun = gun;
             turret.weapon = gun.WeaponTransform;
+            // Level first: unmanned, the gun rests with its barrel up, and everything after is measured from here.
+            SiegeGun.Level(turret.weapon, gun.Hinge != null ? gun.Hinge.position : turret.weapon.position, aimAt - turret.weapon.position, $"Sentry {number + 1}");
             turret.muzzle = Muzzle(spawned.transform, turret.weapon, aimAt);
             turret.restRotation = turret.weapon.rotation;
             turret.restPosition = turret.weapon.position;
             turret.pivot = gun.Hinge != null ? gun.Hinge.position : turret.weapon.position;
-            turret.restAim = turret.aim = (aimAt - turret.muzzle.position).normalized;
-            turret.yawLimit = gun.YawTolerance > 1f ? gun.YawTolerance - 2f : 60f;
-            current = turret;
-            Plugin.Log.LogInfo($"[siege] The mounted gun minds the door by itself: muzzle {turret.muzzle.name}, turns {turret.yawLimit:F0} degrees each way.");
+            // Level, the way it faces: its arc and its up and down are measured from this.
+            Vector3 flat = aimAt - turret.muzzle.position;
+            flat.y = 0f;
+            turret.restAim = turret.aim = flat.sqrMagnitude > .001f ? flat.normalized : turret.weapon.forward;
+            turret.yawLimit = SiegeGun.YawLimit(gun);
+            all.Add(turret);
+            Plugin.Log.LogInfo($"[siege] Sentry {number + 1} minds its corner by itself: muzzle {turret.muzzle.name}, facing {turret.restAim:F2}, turns {turret.yawLimit:F0} degrees each way, up and down {MostPitch:F0}, {turret.Left} rounds, {(placedBy == null ? "no placer known" : "placed by " + placedBy)}.");
         }
 
         // The barrel's end: the model's fireport if it has one, otherwise the front of the gun's own meshes along where it points.
@@ -109,15 +143,13 @@ namespace HideoutSiege
 
         private void OnDestroy()
         {
-            if (current == this) current = null;
+            all.Remove(this);
         }
 
         private void Update()
         {
             if (flash.enabled && Time.time >= flashUntil) flash.enabled = false;
             if (Net.IsClient || gun == null) return;
-            // Topped up while they're not coming in.
-            if (SiegeState.Phase == SiegePhase.Prep || SiegeState.Phase == SiegePhase.Intermission) rounds = PerWave;
             // It runs on the hideout's power: with that cut, it's only a gun someone has to work.
             if (gun.Locked || SiegeState.Phase != SiegePhase.Fighting || SiegeCinematic.Active || !SiegePower.Has(SiegePower.Gun))
             {
@@ -131,16 +163,31 @@ namespace HideoutSiege
                 Look();
             }
             Vector3 point = target != null && aimBone != null && inSight ? aimBone.position : lastPoint;
-            Vector3 wanted = target != null ? (point - muzzle.position).normalized : Time.time - lastSeen > ReturnAfter ? restAim : aim;
+            // Never past the ends of its arc, or its up and down: what it points along and what it fires along are the same.
+            Vector3 wanted = Limit(target != null ? (point - muzzle.position).normalized : Time.time - lastSeen > ReturnAfter ? restAim : aim);
             aim = Vector3.RotateTowards(aim, wanted, TurnSpeed * Mathf.Deg2Rad * Time.deltaTime, 0f);
             Pose();
-            if (target == null || !inSight || rounds <= 0 || Time.time < nextShot) return;
+            if (target == null || !inSight || Left <= 0 || Time.time < nextShot) return;
             if (Vector3.Angle(aim, wanted) > AimedWithin || Time.time - seenSince < Settle) return;
-            if (burstLeft == Burst) Net.SendTurret(muzzle.position, aim, Burst);
+            if (burstLeft == Burst) Net.SendTurret(index, muzzle.position, aim, Burst);
             Fire(aim);
-            if (--rounds == 0) Plugin.Log.LogInfo("[siege] The mounted gun is out for this wave.");
+            if (Left == 0)
+            {
+                Plugin.Log.LogInfo($"[siege] Sentry {index + 1} is out of rounds.");
+                SiegeState.Notify(Loc.T("sentry.dry", index + 1), 4f);
+            }
             if (--burstLeft > 0) nextShot = Time.time + ShotGap;
             else { burstLeft = Burst; nextShot = Time.time + BurstPause; }
+        }
+
+        // The direction as near to this as its arc and its up and down allow.
+        private Vector3 Limit(Vector3 direction)
+        {
+            Vector3 flat = new Vector3(direction.x, 0f, direction.z);
+            if (flat.sqrMagnitude < .0001f) return restAim;
+            float yaw = Mathf.Clamp(Vector3.SignedAngle(restAim, flat.normalized, Vector3.up), -yawLimit, yawLimit);
+            float pitch = Mathf.Clamp(Mathf.Asin(Mathf.Clamp(direction.normalized.y, -1f, 1f)) * Mathf.Rad2Deg, -MostPitch, MostPitch);
+            return Quaternion.AngleAxis(yaw, Vector3.up) * Quaternion.AngleAxis(-pitch, Vector3.Cross(Vector3.up, restAim)) * restAim;
         }
 
         // Keeps on who it's got while it can, otherwise takes the nearest it can see.
@@ -164,13 +211,19 @@ namespace HideoutSiege
             {
                 target = null;
                 inSight = false;
+                // Said now and then when attackers are about and it can't use any of them: why.
+                if (seen > 0 && Time.time >= nextSay)
+                {
+                    nextSay = Time.time + SayEvery;
+                    Plugin.Log.LogInfo($"[siege] Sentry {index + 1} has no target: of {seen} attackers, {tooFar} too far or too close, {outOfArc} outside its arc, {blocked} behind something, {covered} with a defender in the way.");
+                }
                 return;
             }
             if (found != target)
             {
                 seenSince = Time.time;
                 burstLeft = Burst;
-                Plugin.Log.LogInfo($"[siege] The mounted gun has a {found.Profile.Info.Settings.Role} {Vector3.Distance(found.Position, muzzle.position):F0} m away ({rounds} rounds).");
+                Plugin.Log.LogInfo($"[siege] Sentry {index + 1} has a {found.Profile.Info.Settings.Role} {Vector3.Distance(found.Position, muzzle.position):F0} m away ({Left} rounds).");
             }
             target = found;
             aimBone = foundBone;
@@ -179,52 +232,75 @@ namespace HideoutSiege
             inSight = true;
         }
 
-        private static bool Usable(BotOwner bot) => bot != null && !bot.IsDead && bot.GetPlayer != null && !SiegeDirector.Waiting.Contains(bot);
+        // Only the director's own attackers: never PIT teammates or any other bot that happens to be about.
+        private static bool Usable(BotOwner bot) => bot != null && !bot.IsDead && bot.GetPlayer != null && !SiegeDirector.Waiting.Contains(bot)
+            && !SiegeCompat.PitFollower(bot.GetPlayer) && SiegeDirector.Instance != null && SiegeDirector.Instance.IsAttacker(bot);
+
+        // Everyone on our side who must not be shot: the players and the teammates. One list for every look by every sentry
+        // (each uses it and is done with it before the next).
+        private static readonly List<Player> friends = new List<Player>();
+
+        private static List<Player> Friends()
+        {
+            friends.Clear();
+            friends.AddRange(SiegeDirector.Defenders());
+            friends.AddRange(SiegeDirector.Teammates());
+            return friends;
+        }
 
         // The nearest attacker in front of the gun that it can see some of, with no defender in the line of fire.
         private BotOwner Choose(out Transform bone)
         {
             bone = null;
+            seen = tooFar = outOfArc = blocked = covered = 0;
             if (!Singleton<IBotGame>.Instantiated) return null;
             var bots = Singleton<IBotGame>.Instance.BotsController?.Bots?.BotOwners;
             if (bots == null) return null;
             BotOwner best = null;
             float bestDistance = float.MaxValue;
+            var defenders = Friends();
             foreach (var bot in bots)
             {
                 if (!Usable(bot)) continue;
+                seen++;
                 float distance = Vector3.Distance(bot.Position, muzzle.position);
-                if (distance > Range || distance > bestDistance || distance < 1f) continue;
-                if (!Sight(bot, out var seen)) continue;
+                if (distance > Range || distance < 1f) { tooFar++; continue; }
+                if (distance > bestDistance) continue;
+                if (!Sight(bot, defenders, out var seenBone)) continue;
                 best = bot;
-                bone = seen;
+                bone = seenBone;
                 bestDistance = distance;
             }
             return best;
         }
 
+        private bool Sight(BotOwner bot, out Transform bone) => Sight(bot, Friends(), out bone);
+
         // Which of their chest, head or hips it has a clear shot at, if any.
-        private bool Sight(BotOwner bot, out Transform bone)
+        private bool Sight(BotOwner bot, List<Player> defenders, out Transform bone)
         {
             bone = null;
             var bones = bot.GetPlayer.PlayerBones;
             if (bones == null) return false;
             Vector3 from = muzzle.position;
-            var defenders = SiegeDirector.Defenders().ToList();
+            bool arc = false, clear = false, cover = false;
             foreach (var part in new[] { bones.Spine3, bones.Head, bones.Pelvis })
             {
                 if (part == null) continue;
                 Vector3 to = part.position, way = to - from;
                 float distance = way.magnitude;
                 if (distance > Range || distance < .5f) continue;
-                Vector3 flat = new Vector3(way.x, 0f, way.z), rest = new Vector3(restAim.x, 0f, restAim.z);
-                if (Vector3.Angle(flat, rest) > yawLimit) continue;
-                if (Mathf.Abs(Mathf.Asin(Mathf.Clamp(way.y / distance, -1f, 1f)) * Mathf.Rad2Deg) > MostPitch) continue;
-                if (Blocked(from, way / distance, distance)) continue;
-                if (defenders.Any(d => InTheWay(d, from, to, distance))) continue;
+                Vector3 flat = new Vector3(way.x, 0f, way.z);
+                if (Vector3.Angle(flat, restAim) > yawLimit) { arc = true; continue; }
+                if (Mathf.Abs(Mathf.Asin(Mathf.Clamp(way.y / distance, -1f, 1f)) * Mathf.Rad2Deg) > MostPitch) { arc = true; continue; }
+                if (Blocked(from, way / distance, distance)) { clear = true; continue; }
+                if (defenders.Any(d => InTheWay(d, from, to, distance))) { cover = true; continue; }
                 bone = part.Original;
                 return true;
             }
+            if (cover) covered++;
+            else if (clear) blocked++;
+            else if (arc) outOfArc++;
             return false;
         }
 
@@ -245,32 +321,79 @@ namespace HideoutSiege
             return (from + (to - from) / distance * along - at).sqrMagnitude < 1.2f * 1.2f;
         }
 
-        // The gun swung about its hinge: left and right as far as the tripod lets it, and up and down from level.
+        // The gun swung about its hinge: left and right as far as its arc, and up and down from level.
         private void Pose()
         {
-            Vector3 flatRest = new Vector3(restAim.x, 0f, restAim.z).normalized, flatAim = new Vector3(aim.x, 0f, aim.z).normalized;
+            Vector3 flatAim = new Vector3(aim.x, 0f, aim.z);
             if (flatAim.sqrMagnitude < .001f) return;
-            float yaw = Mathf.Clamp(Vector3.SignedAngle(flatRest, flatAim, Vector3.up), -yawLimit, yawLimit);
-            float pitch = Mathf.Asin(Mathf.Clamp(aim.y, -1f, 1f)) * Mathf.Rad2Deg - Mathf.Asin(Mathf.Clamp(restAim.y, -1f, 1f)) * Mathf.Rad2Deg;
-            Vector3 right = Vector3.Cross(Vector3.up, flatRest);
+            float yaw = Vector3.SignedAngle(restAim, flatAim.normalized, Vector3.up);
+            float pitch = Mathf.Asin(Mathf.Clamp(aim.normalized.y, -1f, 1f)) * Mathf.Rad2Deg;
+            Vector3 right = Vector3.Cross(Vector3.up, restAim);
             Quaternion turn = Quaternion.AngleAxis(yaw, Vector3.up) * Quaternion.AngleAxis(-pitch, right);
             try { gun.ManualUpdate(pivot + turn * (restPosition - pivot), turn * restRotation); }
-            catch (System.Exception e) { Plugin.Log.LogWarning("[siege] The mounted gun couldn't turn: " + e.Message); enabled = false; }
+            catch (System.Exception e) { Plugin.Log.LogWarning($"[siege] Sentry {index + 1} couldn't turn: " + e.Message); enabled = false; }
+        }
+
+        // The next round it has, the kind that's been in its case longest.
+        private string NextRound()
+        {
+            foreach (string template in order)
+                if (stock.TryGetValue(template, out int n) && n > 0) return template;
+            return null;
         }
 
         // One round, through the game's own ballistics: it hits, wounds and kills as the gun would in anyone's hands.
         private void Fire(Vector3 way)
         {
             var world = Singleton<GameWorld>.Instance;
-            if (world == null) return;
-            if (round == null) round = Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), SiegeGun.RoundTemplate, null) as Ammo;
+            string template = NextRound();
+            if (world == null || template == null) return;
+            if (!rounds.TryGetValue(template, out var round) || round == null)
+                rounds[template] = round = Singleton<ItemFactory>.Instance.CreateItem(MongoID.Generate(), template, null) as Ammo;
+            // Spent whether or not it comes out right: the gun's trying to fire it.
+            stock[template]--;
+            left--;
+            used.TryGetValue(template, out int fired);
+            used[template] = fired + 1;
             Vector3 shot = Quaternion.Euler(Random.Range(-Spread, Spread), Random.Range(-Spread, Spread), 0f) * way;
+            lastFired = Time.time;
+            var by = Shooter(world);
             try
             {
-                if (round != null) world.SharedBallisticsCalculator.Shoot(round, muzzle.position, shot, world.MainPlayer?.ProfileId, gun.Item, 1f, 0);
+                if (round != null) world.SharedBallisticsCalculator.Shoot(round, muzzle.position, shot, by?.ProfileId, gun.Item, 1f, 0);
+                else Plugin.Log.LogWarning($"[siege] Sentry {index + 1} couldn't make a round from {template}.");
             }
-            catch (System.Exception e) { Plugin.Log.LogWarning("[siege] The mounted gun misfired: " + e.Message); }
+            catch (System.Exception e) { Plugin.Log.LogWarning($"[siege] Sentry {index + 1} misfired: " + e.Message); }
+            if (!firedYet)
+            {
+                firedYet = true;
+                Plugin.Log.LogInfo($"[siege] Sentry {index + 1} fired its first round, {template}, along {shot:F2} from {muzzle.position:F2}, as {(by == null ? "nobody (no player to fire as)" : by.Profile?.Nickname + " " + by.ProfileId)}.");
+            }
             Show(muzzle.position, shot);
+        }
+
+        // Whose hand the rounds come from: the placer's, if they're in the raid; otherwise the host's player, otherwise any human player in
+        // it (a headless has no player of its own). The kills are the placer's whoever this is: see SiegeTally.
+        private Player Shooter(GameWorld world)
+        {
+            var all = world.AllAlivePlayersList;
+            Player by = null;
+            if (!string.IsNullOrEmpty(placer) && all != null) by = all.FirstOrDefault(p => p != null && p.ProfileId == placer);
+            if (by == null) by = world.MainPlayer;
+            if (by == null && all != null) by = all.FirstOrDefault(p => p != null && !p.IsAI);
+            return by;
+        }
+
+        /// <summary>
+        /// If this weapon is one of the sentries and it fired by itself a moment ago: the profile id of whoever placed it (empty if that's
+        /// not known). Null for any other weapon, or a sentry someone's working by hand.
+        /// </summary>
+        internal static string FiredBy(Item weapon)
+        {
+            if (weapon == null) return null;
+            foreach (var t in all)
+                if (t.gun != null && t.gun.Item != null && t.gun.Item.Id == weapon.Id && Time.time - t.lastFired < 2f) return t.placer ?? "";
+            return null;
         }
 
         // What everyone sees and hears of a round: the bang, the flash, and a tracer to where it hit.
@@ -308,10 +431,11 @@ namespace HideoutSiege
             Destroy(go);
         }
 
-        /// <summary>On another player's game: the host's gun fired a burst along this line.</summary>
-        internal static void Heard(Vector3 from, Vector3 way, int shots)
+        /// <summary>On another player's game: the host's gun with this number fired a burst along this line.</summary>
+        internal static void Heard(int number, Vector3 from, Vector3 way, int shots)
         {
-            if (current != null) current.StartCoroutine(current.Echo(from, way, shots));
+            var turret = all.FirstOrDefault(t => t.index == number);
+            if (turret != null) turret.StartCoroutine(turret.Echo(from, way, shots));
         }
 
         private IEnumerator Echo(Vector3 from, Vector3 way, int shots)

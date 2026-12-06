@@ -82,30 +82,30 @@ namespace HideoutSiege
             {
                 // The whole loadout in one press only if every piece of it has been let go.
                 if (result?.Actions != null && loadout.Any(l => !allowed.Contains(me + "|" + l.ItemId)))
-                    result.Actions.RemoveAll(a => a.Name != null && a.Name.StartsWith("Take Mannequin"));
+                    result.Actions.RemoveAll(a => a.Name != null && a.Name == Loc.T("gear.takeMannequin", mannequin));
                 return;
             }
-            string name = them.Profile?.Nickname ?? "its owner";
+            string name = them.Profile?.Nickname ?? Loc.T("ask.owner");
             if (refused.TryGetValue(id, out float until) && Time.time < until)
             {
-                result = new AvailableInteractionState { Error = $"{name} said no" };
+                result = new AvailableInteractionState { Error = Loc.T("ask.saidNo", name) };
                 return;
             }
             if (waiting.TryGetValue(id, out until) && Time.time < until)
             {
-                result = new AvailableInteractionState { Error = $"Asked {name}: waiting for an answer" };
+                result = new AvailableInteractionState { Error = Loc.T("ask.waiting", name) };
                 return;
             }
             string what = loot.Name.Localized();
             var actions = new List<InteractionAction>
             {
-                new InteractionAction { Name = $"Ask {name} for this", Action = () => Ask(owner.Player, name, what, new[] { id }) },
+                new InteractionAction { Name = Loc.T("ask.forThis", name), Action = () => Ask(owner.Player, name, what, new[] { id }) },
             };
             if (loadout.Count > 1)
                 actions.Add(new InteractionAction
                 {
-                    Name = $"Ask {name} for Mannequin {mannequin}'s loadout",
-                    Action = () => Ask(owner.Player, name, $"Mannequin {mannequin} loadout", loadout.Select(l => l.ItemId).ToArray()),
+                    Name = Loc.T("ask.forMannequin", name, mannequin),
+                    Action = () => Ask(owner.Player, name, Loc.K("ask.mannequinLoadout", mannequin), loadout.Select(l => l.ItemId).ToArray()),
                 });
             result = new AvailableInteractionState { Actions = actions };
         }
@@ -117,8 +117,8 @@ namespace HideoutSiege
                 waiting[item] = Time.time + AnswerWithin;
                 refused.Remove(item);
             }
-            Net.SendAsk(Asked, me.ProfileId, (me.Profile?.Nickname ?? "Someone") + "\n" + what, items);
-            SiegeState.Notify($"Asked {name}");
+            Net.SendAsk(Asked, me.ProfileId, (me.Profile?.Nickname ?? Loc.K("ask.someone")) + "\n" + what, items);
+            SiegeState.Notify(Loc.T("ask.asked", name));
             me.UpdateInteractionCast();
             Plugin.Log.LogInfo($"[siege] Asked {name} for {what}.");
         }
@@ -139,7 +139,7 @@ namespace HideoutSiege
                     if (me == null || player == me || mine.Length == 0 || Alive(me) == null) break;
                     if (requests.Any(r => r.Player == player && r.Items.SequenceEqual(mine))) break;
                     string[] said = (other ?? "").Split('\n');
-                    var request = new Request { Player = player, Name = said[0], What = said.Length > 1 ? said[1] : "gear", Items = mine, Until = Time.time + AnswerWithin };
+                    var request = new Request { Player = player, Name = said[0], What = said.Length > 1 ? said[1] : Loc.K("ask.gear"), Items = mine, Until = Time.time + AnswerWithin };
                     requests.Add(request);
                     Plugin.Log.LogInfo($"[siege] {request.Name} is asking for your {request.What}.");
                     break;
@@ -153,7 +153,7 @@ namespace HideoutSiege
                         if (!yes) refused[item] = Time.time + AskAgainAfter;
                     }
                     if (player != me) break;
-                    SiegeState.Notify(yes ? "They said yes: it's yours to take" : "They said no");
+                    SiegeState.Notify(yes ? Loc.T("ask.yes") : Loc.T("ask.no"));
                     Plugin.Log.LogInfo($"[siege] The answer for {items.Length} things asked for: {(yes ? "yes" : "no")}.");
                     Singleton<GameWorld>.Instance?.MainPlayer?.UpdateInteractionCast();
                     break;
@@ -168,7 +168,7 @@ namespace HideoutSiege
             requests.RemoveAt(0);
             Received(Answered, request.Player, yes ? "1" : "0", request.Items);
             Net.SendAsk(Answered, request.Player, yes ? "1" : "0", request.Items);
-            SiegeState.Notify(yes ? $"{request.Name} can take your {request.What}" : $"You said no to {request.Name}");
+            SiegeState.Notify(yes ? Loc.T("ask.allowed", request.Name, request.What) : Loc.T("ask.refused", request.Name));
             Plugin.Log.LogInfo($"[siege] Told {request.Name} {(yes ? "yes" : "no")} for your {request.What}.");
         }
 

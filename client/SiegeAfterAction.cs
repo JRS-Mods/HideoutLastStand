@@ -16,7 +16,6 @@ namespace HideoutSiege
     {
         private static Player watching;
         private static float startedAt;
-        private static string lastBreach = "";
         internal static int Shots;
         private static float damage;
         private static int breaches, waves, totalWaves, kills, mine, turret, defencesLost, doorsBlown;
@@ -25,30 +24,39 @@ namespace HideoutSiege
 
         /// <summary>A finished siege's report, waiting to be shown.</summary>
         internal static SiegeDefeatShown Pending;
+        // The last one, kept for the tablet's report page.
+        internal static SiegeDefeatShown Last;
 
         internal static bool Watching(Player player) => player != null && player == watching;
+
+        // The siege's GameWorld once its report's made: it stays the GameWorld about (through the end-of-raid screens, the
+        // menu and the hideout) until another raid loads, so it's never taken for a new siege.
+        private static GameWorld finishedWorld;
 
         internal static void Update()
         {
             var world = Singleton<GameWorld>.Instance;
-            bool inSiege = SiegeLauncher.InSiege && world?.MainPlayer != null;
+            // Over once the game's stopping the raid. Going by the GameWorld alone, it never was: that stays the siege's until
+            // the next raid, so the report was only made as the next siege began, which cleared it.
+            var game = Singleton<AbstractGame>.Instance;
+            bool stopped = game == null || game.Status == GameStatus.Stopping || game.Status == GameStatus.Stopped;
+            bool inSiege = SiegeLauncher.InSiege && world?.MainPlayer != null && !stopped && !ReferenceEquals(world, finishedWorld);
             if (inSiege && watching == null)
             {
                 watching = world.MainPlayer;
                 startedAt = Time.time;
                 Shots = breaches = waves = totalWaves = kills = mine = turret = defencesLost = doorsBlown = 0;
                 damage = 0f;
-                lastBreach = "";
                 ended = SiegePhase.None;
                 Pending = null;
                 watching.OnDamageReceived += Hurt;
+                Plugin.Log.LogInfo("[siege] After-action: following this siege for its report.");
                 return;
             }
             if (watching != null && inSiege)
             {
-                // As it stands, for when it's over.
-                string breach = SiegeState.Get("breach");
-                if (breach != lastBreach) { if (breach.Length > 0) breaches++; lastBreach = breach; }
+                // As it stands, for when it's over. The ways in they've made, as the host counts them (not every marker shown).
+                int.TryParse(SiegeState.Get("in"), out breaches);
                 if (SiegeState.Wave > 0) waves = SiegeState.Wave;
                 totalWaves = SiegeState.TotalWaves;
                 kills = SiegeState.Kills;
@@ -60,7 +68,7 @@ namespace HideoutSiege
                 mode = SiegeLauncher.CurrentMode;
                 return;
             }
-            if (watching != null && !inSiege) Finish();
+            if (watching != null && !inSiege) { finishedWorld = world; Finish(); }
         }
 
         private static void Hurt(float amount, EBodyPart part, EDamageType type, float absorbed, EFT.Ballistics.MaterialType special) => damage += amount;
@@ -74,35 +82,36 @@ namespace HideoutSiege
             bool held = ended == SiegePhase.Won;
             // Endless is held as far as the last wave cleared.
             int cleared = mode == SiegeLauncher.Endless ? Mathf.Max(0, held ? waves - 1 : waves - 1) : held ? waves : Mathf.Max(0, waves - 1);
-            string result = mode == SiegeLauncher.Practice ? (held ? "Held (practice)" : "Overrun (practice)")
-                : mode == SiegeLauncher.Endless ? (dead ? "Went down" : "Left standing")
-                : held ? "Held" : dead ? "Overrun" : "Left";
-            Pending = new SiegeDefeatShown
+            string result = mode == SiegeLauncher.Practice ? (held ? Loc.T("report.heldPractice") : Loc.T("report.overrunPractice"))
+                : mode == SiegeLauncher.Endless ? (dead ? Loc.T("report.wentDown") : Loc.T("report.leftStanding"))
+                : held ? Loc.T("result.held") : dead ? Loc.T("result.lost") : Loc.T("report.left");
+            Plugin.Log.LogInfo($"[siege] After-action report ready: {result}, {cleared} of {totalWaves} waves, {kills} killed ({mine} by you, {turret} by the sentries).");
+            Last = Pending = new SiegeDefeatShown
             {
                 Kind = "report",
                 When = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                 Extra = new List<(string, List<(string, string)>)>
                 {
-                    ("The siege", new List<(string, string)>
+                    (Loc.T("report.siege"), new List<(string, string)>
                     {
-                        ("How it went", result),
-                        ("Waves held", totalWaves > 0 ? $"{cleared} of {totalWaves}" : $"{cleared}"),
-                        ("How long", SiegeUi.Clock(minutes * 60f)),
+                        (Loc.T("report.howItWent"), result),
+                        (Loc.T("report.wavesHeld"), totalWaves > 0 ? Loc.T("report.of", cleared, totalWaves) : $"{cleared}"),
+                        (Loc.T("report.howLong"), SiegeUi.Clock(minutes * 60f)),
                     }),
-                    ("Combat", new List<(string, string)>
+                    (Loc.T("report.combat"), new List<(string, string)>
                     {
-                        ("Attackers killed", $"{kills}"),
-                        ("By you", $"{mine}"),
-                        ("By the mounted gun", $"{turret}"),
-                        ("Shots you fired", $"{Shots}"),
-                        ("Damage you took", $"{Mathf.RoundToInt(damage)}"),
+                        (Loc.T("report.killed"), $"{kills}"),
+                        (Loc.T("report.byYou"), $"{mine}"),
+                        (Loc.T("report.byGun"), $"{turret}"),
+                        (Loc.T("report.shots"), $"{Shots}"),
+                        (Loc.T("report.damage"), $"{Mathf.RoundToInt(damage)}"),
                     }),
-                    ("Your defences", new List<(string, string)>
+                    (Loc.T("defeat.defences"), new List<(string, string)>
                     {
-                        ("Times they got in", $"{breaches}"),
-                        ("Doors they blew", $"{doorsBlown}"),
-                        ("Defences they blew up", $"{defencesLost}"),
-                        ("Taken from your stash", held || mode != "" ? "Nothing" : "See Hideout Overrun"),
+                        (Loc.T("report.timesIn"), $"{breaches}"),
+                        (Loc.T("report.doors"), $"{doorsBlown}"),
+                        (Loc.T("report.defencesLost"), $"{defencesLost}"),
+                        (Loc.T("defeat.taken"), held || mode != "" ? Loc.T("defeat.nothing") : Loc.T("report.seeOverrun")),
                     }),
                 },
             };

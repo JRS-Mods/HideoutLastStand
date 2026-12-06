@@ -1,0 +1,45 @@
+{
+  "_": "Each of the siege's areas as a small area of furniture, like the game's own (client/SiegeFurnish.cs). In the area's own terms: x metres across (to the right as you face it), z metres from its middle towards the wall behind it (front is out into the room), y how high a piece's bottom is. p is a prop from props.json; face which way it faces: front (out into the room), back, left or right. depth is how deep the area is: it stands that far out from the wall. spot marks where one of your PIT Fireteams teammates stands about; console where the Surveillance console is in a siege.",
+
+  "surveillance": {
+    "depth": 2.8,
+    "pieces": [
+      {"p": "desk", "x": -0.62, "z": 0.99, "face": "front"},
+      {"p": "desk", "x": 0.62, "z": 0.99, "face": "front"},
+      {"p": "monitor", "x": -0.90, "z": 1.10, "y": 0.89, "face": "front"},
+      {"p": "monitor", "x": 0.00, "z": 1.12, "y": 0.89, "face": "front"},
+      {"p": "monitor", "x": 0.90, "z": 1.10, "y": 0.89, "face": "front"},
+      {"p": "keyboard", "x": -0.60, "z": 0.82, "y": 0.89, "face": "front"},
+      {"p": "keyboard", "x": 0.60, "z": 0.82, "y": 0.89, "face": "front"},
+      {"p": "armchair", "x": -0.35, "z": 0.10, "face": "back"},
+      {"p": "rack", "x": -1.62, "z": 0.60, "face": "right"},
+      {"p": "panel", "x": 1.48, "z": 1.00, "face": "left"},
+      {"p": "panel", "x": 1.48, "z": 0.35, "face": "left"},
+      {"p": "radio", "x": 1.48, "z": 1.00, "y": 0.95, "face": "left"},
+      {"p": "crate", "x": 1.50, "z": -0.45, "face": "left"},
+      {"console": true, "x": 0.00, "z": 0.99}
+    ]
+  },
+
+  "barracks": {
+    "depth": 3.4,
+    "pieces": [
+      {"p": "bunk", "x": -1.55, "z": 0.70, "face": "right"},
+      {"p": "bunk", "x": 1.55, "z": 0.70, "face": "left"},
+      {"p": "locker", "x": -0.38, "z": 1.40, "face": "front"},
+      {"p": "locker", "x": 0.38, "z": 1.40, "face": "front"},
+      {"p": "crate", "x": -1.55, "z": -0.62, "face": "front"},
+      {"p": "crate", "x": 1.55, "z": -0.62, "face": "front"},
+      {"p": "table", "x": 0.00, "z": 0.30, "face": "left"},
+      {"p": "chair", "x": -0.50, "z": -0.40, "face": "back"},
+      {"p": "chair", "x": 0.50, "z": -0.40, "face": "back"},
+      {"p": "box", "x": -0.25, "z": 0.30, "y": 0.64, "face": "front"},
+      {"p": "radio", "x": 0.40, "z": 0.30, "y": 0.64, "face": "front"},
+      {"spot": true, "x": 0.00, "z": -1.30, "face": "back"},
+      {"spot": true, "x": -0.80, "z": -1.10, "face": "right"},
+      {"spot": true, "x": 0.85, "z": -1.20, "face": "left"},
+      {"spot": true, "x": -0.40, "z": -2.00, "face": "back"},
+      {"spot": true, "x": 0.50, "z": -2.10, "face": "back"}
+    ]
+  }
+}

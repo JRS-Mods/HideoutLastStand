@@ -15,11 +15,11 @@ namespace HideoutSiege
         void SendState();
         void SendDoor(bool blast, UnityEngine.Vector3 at, bool held);
         void SendCarry(string profileId);
-        void SendGun(UnityEngine.Vector3 where, UnityEngine.Vector3 aimAt);
+        void SendGun(int index, UnityEngine.Vector3 where, UnityEngine.Vector3 aimAt);
         void SendGenerator(bool off, bool cut);
         void SendAction(string action);
         void SendSandbags(UnityEngine.Vector3 at, float yaw);
-        void SendTurret(UnityEngine.Vector3 from, UnityEngine.Vector3 aim, int shots);
+        void SendTurret(int index, UnityEngine.Vector3 from, UnityEngine.Vector3 aim, int shots);
         void SendAsk(int kind, string player, string other, string[] items);
     }
 
@@ -32,6 +32,8 @@ namespace HideoutSiege
         internal static bool IsClient => link != null && link.Online && !link.IsHost;
         internal static bool IsHost => link != null && link.Online && link.IsHost;
         internal static int PeerCount => link?.PeerCount ?? 0;
+        /// <summary>Fika's installed: other people can be on this server (whether or not anyone is right now).</summary>
+        internal static bool FikaInstalled => Chainloader.PluginInfos.ContainsKey(FikaId);
         internal static bool HadPeers => link?.HadPeers ?? false;
 
         internal static void Load()
@@ -79,6 +81,9 @@ namespace HideoutSiege
                     break;
                 case SiegePhase.Prep:
                     SiegeSounds.StartAlarm();
+                    // Each player's own things went on the racks in their own game: where they are, said in it.
+                    string where = SiegeGear.WhereItIs(null);
+                    if (where != null) SiegeState.Notify(where, 12f);
                     break;
                 case SiegePhase.Fighting:
                     SiegeBreach.Seal();
@@ -136,10 +141,10 @@ namespace HideoutSiege
             else SiegeBreach.Plant(at);
         }
 
-        internal static void SendGun(UnityEngine.Vector3 where, UnityEngine.Vector3 aimAt)
+        internal static void SendGun(int index, UnityEngine.Vector3 where, UnityEngine.Vector3 aimAt)
         {
             if (link == null || !link.Online) return;
-            try { link.SendGun(where, aimAt); }
+            try { link.SendGun(index, where, aimAt); }
             catch (Exception e) { Plugin.Log.LogWarning("Couldn't tell the other players: " + e.Message); }
         }
 
@@ -191,11 +196,11 @@ namespace HideoutSiege
             if (IsHost) SendAsk(kind, player, other, items);
         }
 
-        // The host's turret fired a burst: the others hear it and see the flash.
-        internal static void SendTurret(UnityEngine.Vector3 from, UnityEngine.Vector3 aim, int shots)
+        // The host's sentry (the numbered one) fired a burst: the others hear it and see the flash.
+        internal static void SendTurret(int index, UnityEngine.Vector3 from, UnityEngine.Vector3 aim, int shots)
         {
             if (!IsHost) return;
-            try { link.SendTurret(from, aim, shots); }
+            try { link.SendTurret(index, from, aim, shots); }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] " + e.Message); }
         }
 

@@ -28,16 +28,18 @@ namespace HideoutSiege
             Clear();
             HideoutCopy.InstallLoaded();
             HideoutCopy.Apply();
+            OpenExtensionDoors();
             SiegeSandbags.ArmDecor();
             SiegeSteel.Arm();
             SiegeBarbedWire.Arm();
             SiegeShield.Arm();
             SiegeCctv.Arm();
-            SiegeSensors.Arm();
             SiegeShutters.Arm();
+            SiegeAreas.Desks();
             OpenTheRange();
             SiegeEntries.BuildTunnel();
             BuildNavMesh();
+            LogRoomsReached();
             Zone = BuildZone();
             botZones = new[] { Zone };
             BuildAiData();
@@ -50,13 +52,14 @@ namespace HideoutSiege
         {
             Clear();
             HideoutCopy.Apply(hostKnown);
+            OpenExtensionDoors();
             SiegeSandbags.ArmDecor();
             SiegeSteel.Arm();
             SiegeBarbedWire.Arm();
             SiegeShield.Arm();
             SiegeCctv.Arm();
-            SiegeSensors.Arm();
             SiegeShutters.Arm();
+            SiegeAreas.Desks();
             OpenTheRange();
             if (HideoutCopy.CopiesBuilt) SiegeEntries.BuildTunnel();
             BuildNavMesh();
@@ -84,8 +87,81 @@ namespace HideoutSiege
             Plugin.Log.LogInfo($"[map] The shooting range's turnstile doesn't stop anyone in a siege ({opened} collider(s)).");
         }
 
+        /// <summary>
+        /// Hideout Extensions' rooms have doors of their own that nobody but you can open: shut, the floor behind them was cut
+        /// off from the rest, so attackers through the tunnel could only get out by being moved through a wall. In a siege
+        /// they stand open, from the start.
+        /// </summary>
+        private static void OpenExtensionDoors()
+        {
+            try
+            {
+                int opened = 0;
+                var type = AccessTools.TypeByName("HideoutExtensions.SwingDoor");
+                if (type != null)
+                {
+                var angle = AccessTools.Field(type, "angle");
+                var target = AccessTools.Field(type, "target");
+                var pose = AccessTools.Method(type, "Pose");
+                if (angle != null && target != null && pose != null)
+                    foreach (var door in Object.FindObjectsOfType(type))
+                    {
+                        angle.SetValue(door, 95f);
+                        target.SetValue(door, 95f);
+                        pose.Invoke(door, null);
+                        opened++;
+                    }
+                }
+                // The raid's copy of the rooms has the doors as they look, without what swings them: each leaf in one of the
+                // rooms' doorways is turned open about its hinge (its origin), as the door itself would.
+                foreach (var (at, facing, width) in SiegeRooms.Doorways())
+                    foreach (var leaf in Object.FindObjectsOfType<Transform>().Where(t => t.name == "Outside_Door_Metal_door"
+                        && new Vector2(t.position.x - at.x, t.position.z - at.z).sqrMagnitude < 1.4f * 1.4f && Mathf.Abs(t.position.y - at.y) < 2f))
+                    {
+                        if (leaf.GetComponent<OpenedLeaf>() != null) continue;
+                        leaf.gameObject.AddComponent<OpenedLeaf>();
+                        leaf.rotation = Quaternion.AngleAxis(95f, Vector3.up) * leaf.rotation;
+                        // And nothing of it stops anyone: the leaf's solid parts aren't all under it in the copy.
+                        foreach (var c in leaf.GetComponentsInChildren<Collider>(true)) if (!c.isTrigger) c.enabled = false;
+                        var door = leaf.parent;
+                        if (door != null)
+                            foreach (var c in door.GetComponentsInChildren<Collider>(true))
+                                if (!c.isTrigger && c.name.IndexOf("_door", StringComparison.OrdinalIgnoreCase) >= 0) c.enabled = false;
+                        opened++;
+                    }
+                if (opened > 0) Physics.SyncTransforms();
+                Plugin.Log.LogInfo($"[map] {opened} of Hideout Extensions' room doors stand open for the siege.");
+            }
+            catch (Exception e) { Plugin.Log.LogWarning("[map] Couldn't open Hideout Extensions' doors: " + e.Message); }
+        }
+
+        private sealed class OpenedLeaf : MonoBehaviour { }
+
+        // Which of Hideout Extensions' rooms the attackers can walk to from the main room, and which they can't.
+        private static void LogRoomsReached()
+        {
+            try
+            {
+                Vector3 main = SiegeBreach.Doorway - SiegeBreach.Outward * 3f;
+                if (!NavMesh.SamplePosition(main, out var from, 2f, NavMesh.AllAreas)) return;
+                var yes = new List<string>();
+                var no = new List<string>();
+                foreach (var (id, name, root, size) in SiegeRooms.Built())
+                {
+                    Vector3 centre = root.TransformPoint(new Vector3(size.x / 2f, 0f, size.z / 2f));
+                    var path = new NavMeshPath();
+                    bool reached = NavMesh.SamplePosition(centre, out var to, 2.5f, NavMesh.AllAreas) && NavMesh.CalculatePath(from.position, to.position, NavMesh.AllAreas, path) && path.status == NavMeshPathStatus.PathComplete;
+                    (reached ? yes : no).Add(name);
+
+                }
+                Plugin.Log.LogInfo($"[map] Rooms they can walk to: {(yes.Count == 0 ? "none" : string.Join(", ", yes))}; can't: {(no.Count == 0 ? "none" : string.Join(", ", no))}.");
+            }
+            catch (Exception e) { Plugin.Log.LogWarning("[map] Couldn't check the rooms: " + e.Message); }
+        }
+
         internal static void Clear()
         {
+            SiegeDecor.ClearUnbuilt();
             if (navInstance.valid) navInstance.Remove();
             foreach (var go in Built) if (go != null) Object.Destroy(go);
             Built.Clear();
@@ -93,6 +169,7 @@ namespace HideoutSiege
             EntrancePoints.Clear();
             Walkable.Clear();
             preWalk = null;
+            preWalkCells = null;
             SiegeEntries.Clear();
             Zone = null;
             Core = null;
@@ -161,6 +238,20 @@ namespace HideoutSiege
         {
             if (preWalk == null) preWalk = WalkFloor()?.Values.ToList() ?? new List<Vector3>();
             return preWalk.Any(p => area.Contains(new Vector2(p.x, p.z)) && Mathf.Abs(p.y - y) < 1f);
+        }
+
+        private static HashSet<(int, int, int)> preWalkCells;
+
+        /// <summary>
+        /// For the tunnel too: whether that floor (as walked for Reaches) has a cell at this spot, near this height. Somewhere an
+        /// attacker can stand, not under a desk or a rack: a hole dug behind one isn't walked into.
+        /// </summary>
+        internal static bool Walked(Vector3 p)
+        {
+            if (preWalk == null) preWalk = WalkFloor()?.Values.ToList() ?? new List<Vector3>();
+            if (preWalkCells == null) preWalkCells = new HashSet<(int, int, int)>(preWalk.Select(Key));
+            var (x, y, z) = Key(p);
+            return preWalkCells.Contains((x, y, z)) || preWalkCells.Contains((x, y - 1, z)) || preWalkCells.Contains((x, y + 1, z));
         }
 
         /// <summary>
@@ -242,6 +333,21 @@ namespace HideoutSiege
                 verts.Add(c + new Vector3(h, 0, h));
                 verts.Add(c + new Vector3(h, 0, -h));
                 tris.AddRange(new[] { n, n + 1, n + 2, n, n + 2, n + 3 });
+            }
+            // Hideout Extensions' doorways are only a door's width: the floor walked through one (inside its frame) is too
+            // narrow to survive the NavMesh keeping its distance from edges, and the rooms past it were cut off. Each gets a
+            // piece of floor its full width, through the wall and a little either side.
+            foreach (var (at, facing, width) in SiegeRooms.Doorways())
+            {
+                if (!Physics.Raycast(at + Vector3.up * .5f, Vector3.down, out var ground, 1.5f, EFTHardSettings.Instance.MOVEMENT_MASK, QueryTriggerInteraction.Ignore)) continue;
+                Quaternion turn = Quaternion.Euler(0f, facing, 0f);
+                Vector3 across = turn * Vector3.right * (width / 2f + .05f), through = turn * Vector3.forward * .9f, floor = new Vector3(at.x, ground.point.y, at.z);
+                int n = verts.Count;
+                verts.Add(floor - across - through);
+                verts.Add(floor - across + through);
+                verts.Add(floor + across + through);
+                verts.Add(floor + across - through);
+                tris.AddRange(new[] { n, n + 1, n + 2, n, n + 2, n + 3, n, n + 2, n + 1, n, n + 3, n + 2 });
             }
             var mesh = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
             mesh.SetVertices(verts);
@@ -326,11 +432,34 @@ namespace HideoutSiege
                 point.transform.position = p;
                 point.Id = id++;
                 point.SetCorePoint(Core);
+                Subs(point, p);
                 way.Points.Add(point);
             }
             way.InitPoints();
+            Plugin.Log.LogInfo($"[map] Patrol way: {way.Points.Count} points, each with {(way.Points.Count > 0 ? way.Points[0].SubPointsCount : 0)} places about it for followers.");
             zone.PatrolWays = new[] { way };
             return zone;
+        }
+
+        /// <summary>
+        /// The places about a patrol point that a leader's followers stand at, one each (the game's maps have them made in its
+        /// editor). A PIT Fireteams teammate is given his leader's point and his own place by his number; with none there, the
+        /// game threw (index out of range) as he joined, PIT timed out waiting for him, and took him away again ("Follower
+        /// registration timed out"): two of three teammates gone in every siege.
+        /// </summary>
+        private static void Subs(PatrolPoint point, Vector3 at)
+        {
+            if (point.subPoints == null) point.subPoints = new List<PatrolPoint>();
+            for (int k = 0; k < 10; k++)
+            {
+                float turn = k * 36f * Mathf.Deg2Rad, far = 1.1f + (k % 2) * .7f;
+                Vector3 want = at + new Vector3(Mathf.Cos(turn), 0f, Mathf.Sin(turn)) * far;
+                Vector3 put = NavMesh.SamplePosition(want, out var hit, .8f, NavMesh.AllAreas) ? hit.position : at;
+                var sub = new GameObject("SubPoint_" + (k + 1)).AddComponent<PatrolPoint>();
+                sub.transform.SetParent(point.transform, false);
+                sub.transform.position = put;
+                point.subPoints.Add(sub);
+            }
         }
 
         /// <summary>A place in the siege's zone that the game can spawn a bot at.</summary>
@@ -473,6 +602,8 @@ namespace HideoutSiege
                 wanted.AddRange(expected.Select(w => new CountTypeBotWave(w.Limit, w.Role, w.Difficulty)));
                 external = wanted;
                 Plugin.Log.LogInfo("[map] Loading ahead: " + string.Join(", ", expected.Select(w => w.Limit + " " + w.Role + " " + w.Difficulty)));
+                // Before they're asked for: a stolen gun goes to one of these, not to one of the location's own.
+                SiegeBackend.ExpectAttackers(expected);
             }
             catch (Exception e) { Plugin.Log.LogWarning("[map] Couldn't plan the bots ahead: " + e.Message); }
         }
@@ -497,7 +628,7 @@ namespace HideoutSiege
                 int sent = client._simpleProfiles.Count;
                 KeepWhatsNeeded(client);
                 if (await StandInsAhead(client)) KeepWhatsNeeded(client);
-                var gear = client._simpleProfiles.SelectMany(p => p.GetAllPrefabPaths(false)).Concat(SiegeNvg.Prefabs()).Distinct().ToArray();
+                var gear = client._simpleProfiles.SelectMany(p => p.GetAllPrefabPaths(false)).Concat(SiegeNvg.Prefabs()).Concat(SiegeBarracks.Prefabs()).Distinct().ToArray();
                 await Comfort.Common.Singleton<ObjectsFactory>.Instance.LoadBundlesAndCreatePools(ObjectsFactory.PoolsCategory.Raid, ObjectsFactory.AssemblyType.Local, gear, Diz.Jobs.JobYieldPriority.General, null, ObjectsFactory.DefaultCancellationToken);
                 Plugin.Log.LogInfo($"[map] Loaded ahead: {client._simpleProfiles.Count} of the {sent} bots the server sent, {gear.Length} pieces of gear.");
             }
@@ -538,15 +669,46 @@ namespace HideoutSiege
         }
 
         // The server sends whole batches, many more than a siege can use, and all their gear would take a long time to load.
+        // The one with your stolen gun on his back is always kept (and first in his group: see CarrierFirstPatch).
         private static void KeepWhatsNeeded(BotProfileClient client)
         {
             if (expected == null) return;
             var kept = new List<Profile>();
             foreach (var group in expected.GroupBy(w => (w.Role, w.Difficulty)))
                 kept.AddRange(client._simpleProfiles.Where(p => p.Info.Settings.Role == group.Key.Role && p.Info.Settings.BotDifficulty == group.Key.Difficulty)
-                    .Take(group.Sum(w => w.Limit) + Spares));
+                    .OrderByDescending(SiegeDirector.CarriesStolenGun).Take(group.Sum(w => w.Limit) + Spares));
+            var carrier = client._simpleProfiles.FirstOrDefault(SiegeDirector.CarriesStolenGun);
+            if (carrier != null)
+                Plugin.Log.LogInfo(kept.Contains(carrier)
+                    ? $"[map] The {carrier.Info.Settings.Role} ({carrier.Info.Settings.BotDifficulty}) with your stolen gun is in the siege."
+                    : $"[map] Your stolen gun went to a {carrier.Info.Settings.Role} ({carrier.Info.Settings.BotDifficulty}) the siege doesn't send: they keep it for another time.");
             client._simpleProfiles.Clear();
             client._simpleProfiles.AddRange(kept);
+        }
+    }
+
+    // Of the bots loaded ahead, the game picks one of the role and difficulty asked for at random, and a siege always loads a
+    // few spares: the one the server gave your stolen gun to could come last, or not at all. In a siege he's picked first.
+    [HarmonyPatch(typeof(GetProfileDataParams), nameof(GetProfileDataParams.ChooseProfile))]
+    internal static class CarrierFirstPatch
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(GetProfileDataParams __instance, List<Profile> __0, bool __1, ref Profile __result)
+        {
+            var profiles = __0;
+            if (profiles == null || profiles.Count == 0 || !SiegeLauncher.Selected) return true;
+            for (int i = 0; i < profiles.Count; i++)
+            {
+                var p = profiles[i];
+                var settings = p?.Info?.Settings;
+                if (settings == null || p.Info.Side != __instance.Side || settings.Role != __instance.Role || settings.BotDifficulty != __instance.BotDifficulty) continue;
+                if (!SiegeDirector.CarriesStolenGun(p)) continue;
+                if (__1) profiles.RemoveAt(i);
+                __result = p;
+                Plugin.Log.LogInfo($"[map] The {settings.Role} with your stolen gun is the next of them to come.");
+                return false;
+            }
+            return true;
         }
     }
 
