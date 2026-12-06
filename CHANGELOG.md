@@ -6,6 +6,8 @@ What changed in each version of Tushonka: Hideout Last Stand, newest first. How 
 
 The big one: a shared hideout for everyone on a Fika server, rooms of the siege's own, cameras and shutters, sentries, objectives, events, smarter attackers, PIT Fireteams teammates who defend with you, practice and endless sieges, and a lot of fixes. Everything since 0.3.1:
 
+**What you need now.** SPT 4.1 and **Hideout Interiors 1.1.0** or later (required). **Hideout Extensions 1.4.0** or later is strongly recommended: Surveillance and the Barracks each need one of its rooms. Optional: **Fika** 2.4+ (co-op, and the Shared Hideout), **PIT Fireteams** 1.1+ (teammates who defend with you), **SAIN** 4.5 with BigBrain, **CS Gas** 2.0 with COMET 1.3 (gas sieges), Black Division. Works alongside K9 Companion, Extra Lives, WTT Armory, ORBIT, Bot Placement System, Waypoints, Vagabond and Tushonka Territories. The full list is in the README.
+
 ### New
 
 - **Translations.** The mod speaks the game's language where it has a file for it. [TRANSLATING.md](TRANSLATING.md) shows how to make one: `tools/locales/translate.py` starts a language (and brings it up to date as the mod gains lines), `tools/locales/check.py` says what's left, and the game reads a saved file again within a second, so a translator sees each line in place without restarting. No translations ship yet.
