@@ -2,20 +2,11 @@
 
 What changed in each version of Tushonka: Hideout Last Stand, newest first. How everything works now is in the [README](README.md).
 
-## 1.0.1 (6 December 2026)
-
-Needs **Hideout Interiors 1.2.0** and **Hideout Extensions 1.5.0** (both released today): update them first. With K9 Companion, 1.6.0 shows your dogs in the shared hideout.
-
-### Changed
-
-- **Hideout Extensions is required now**, like Hideout Interiors: the siege's rooms, the tunnel and the shared hideout's live layouts all need it. The game won't load this mod without Hideout Extensions 1.5.0 and Hideout Interiors 1.2.0, which have what the shared hideout uses (1.0.0 asked for neither version, and with older ones the shared hideout's decorations and moved areas didn't show to the others as they changed).
-- **The README says which mods make sieges harder** (SAIN, COMET, CS Gas, Black Division) and lists COMET on its own: it isn't part of CS Gas.
-
 ## 1.0.0 (6 December 2026)
 
 The big one: a shared hideout for everyone on a Fika server, rooms of the siege's own, cameras and shutters, sentries, objectives, events, smarter attackers, PIT Fireteams teammates who defend with you, practice and endless sieges, and a lot of fixes. Everything since 0.3.1:
 
-**What you need now** (as of 1.0.1). SPT 4.1, **Hideout Interiors 1.2.0** and **Hideout Extensions 1.5.0** (both required). Optional: **Fika** 2.4+ (co-op, and the Shared Hideout), **PIT Fireteams** 1.1+ (teammates who defend with you), **SAIN** 4.5 with BigBrain, **COMET** 1.3, **CS Gas** 2.0 (gas sieges), Black Division. Works alongside K9 Companion, Extra Lives, WTT Armory, ORBIT, Bot Placement System, Waypoints, Vagabond and Tushonka Territories. The full list is in the README.
+**What you need now.** SPT 4.1, **Hideout Interiors 1.2.0** and **Hideout Extensions 1.5.0** (both required, both released alongside this one: update them first). Optional: **Fika** 2.4+ (co-op, and the Shared Hideout), **PIT Fireteams** 1.1+ (teammates who defend with you), **SAIN** 4.5 with BigBrain, **COMET** 1.3, **CS Gas** 2.0 (gas sieges), Black Division. Works alongside K9 Companion, Extra Lives, WTT Armory, ORBIT, Bot Placement System, Waypoints, Vagabond and Tushonka Territories. The full list is in the README.
 
 ### New
 
@@ -96,6 +87,8 @@ The big one: a shared hideout for everyone on a Fika server, rooms of the siege'
 
 ### Changed
 
+- **Hideout Extensions is required now**, like Hideout Interiors: the siege's rooms, the tunnel and the shared hideout's live layouts all need it. The game won't load this mod without Hideout Extensions 1.5.0 and Hideout Interiors 1.2.0, which have what the shared hideout uses.
+- **The README says which mods make sieges harder** (SAIN, COMET, CS Gas, Black Division), and lists COMET on its own: it isn't part of CS Gas.
 - **Only the banners that matter.** The big messages across the screen are now only for sabotage (the power cut or surging, the battery flat, the generator, the ventilation, the Intelligence Center) and HIDEOUT HELD, which now says how long you've got to loot ("HIDEOUT HELD: 1:00 TO LOOT"). The rest (wave titles, breaches, shutters, the thief, a prisoner) are said by the counter, the markers, the objectives and the blips.
 - **A tidier F12 panel.** The settings most people want are shown straight away; the rest are behind **Advanced settings** at the top of the panel. New: Camera blips, Camera blip beep, Stolen gun marker and Shutters drop on an alarm. Your settings are kept.
 - **A new look for the main menu card**: one rounded card with your record, a row for each hideout with its countdown, DEFEND and DECLINE, and Practice, Endless and the Threat Board along the foot.
