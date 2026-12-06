@@ -2,11 +2,20 @@
 
 What changed in each version of Tushonka: Hideout Last Stand, newest first. How everything works now is in the [README](README.md).
 
+## 1.0.1 (6 December 2026)
+
+Needs **Hideout Interiors 1.2.0** and **Hideout Extensions 1.5.0** (both released today): update them first. With K9 Companion, 1.6.0 shows your dogs in the shared hideout.
+
+### Changed
+
+- **Hideout Extensions is required now**, like Hideout Interiors: the siege's rooms, the tunnel and the shared hideout's live layouts all need it. The game won't load this mod without Hideout Extensions 1.5.0 and Hideout Interiors 1.2.0, which have what the shared hideout uses (1.0.0 asked for neither version, and with older ones the shared hideout's decorations and moved areas didn't show to the others as they changed).
+- **The README says which mods make sieges harder** (SAIN, COMET, CS Gas, Black Division) and lists COMET on its own: it isn't part of CS Gas.
+
 ## 1.0.0 (6 December 2026)
 
 The big one: a shared hideout for everyone on a Fika server, rooms of the siege's own, cameras and shutters, sentries, objectives, events, smarter attackers, PIT Fireteams teammates who defend with you, practice and endless sieges, and a lot of fixes. Everything since 0.3.1:
 
-**What you need now.** SPT 4.1 and **Hideout Interiors 1.1.0** or later (required). **Hideout Extensions 1.4.0** or later is strongly recommended: Surveillance and the Barracks each need one of its rooms. Optional: **Fika** 2.4+ (co-op, and the Shared Hideout), **PIT Fireteams** 1.1+ (teammates who defend with you), **SAIN** 4.5 with BigBrain, **CS Gas** 2.0 with COMET 1.3 (gas sieges), Black Division. Works alongside K9 Companion, Extra Lives, WTT Armory, ORBIT, Bot Placement System, Waypoints, Vagabond and Tushonka Territories. The full list is in the README.
+**What you need now** (as of 1.0.1). SPT 4.1, **Hideout Interiors 1.2.0** and **Hideout Extensions 1.5.0** (both required). Optional: **Fika** 2.4+ (co-op, and the Shared Hideout), **PIT Fireteams** 1.1+ (teammates who defend with you), **SAIN** 4.5 with BigBrain, **COMET** 1.3, **CS Gas** 2.0 (gas sieges), Black Division. Works alongside K9 Companion, Extra Lives, WTT Armory, ORBIT, Bot Placement System, Waypoints, Vagabond and Tushonka Territories. The full list is in the README.
 
 ### New
 

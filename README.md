@@ -9,21 +9,24 @@ For SPT 4.1. Works alone or with Fika.
 | Mod | Needed? | What it does here |
 |---|---|---|
 | **SPT** 4.1 | **Required** | |
-| **[Hideout Interiors](https://github.com/JRS-Mods/HideoutInteriors)** 1.1.0+ | **Required** | Its decor panel's **Defences** tab is where you place sandbags, steel barricades, barbed wire, blast shields, security cameras and monitors. Your moved, hidden and decorated things are in the siege as you left them, and in the shared hideout everyone's decorations live. Without it, this mod doesn't load. Tested with 1.1.0. |
-| **[Hideout Extensions](https://github.com/JRS-Mods/HideoutExtensions)** 1.4.0+ | Strongly recommended | The siege's own areas, **Surveillance** (cameras, the camera alarm, shutters, night vision, thermal) and the **Barracks** (PIT teammates), each need one of its rooms; without it Surveillance stands in the Library's spot and the Barracks stays locked. With its rooms built, the attackers tunnel up to one and blow through its wall as their second way in (otherwise it's your Emergency Wall door). Your built rooms and moved areas are in the siege too. Tested with 1.4.0. |
+| **[Hideout Interiors](https://github.com/JRS-Mods/HideoutInteriors)** 1.2.0+ | **Required** | Its decor panel's **Defences** tab is where you place sandbags, steel barricades, barbed wire, blast shields, security cameras and monitors. Your moved, hidden and decorated things are in the siege as you left them, and in the shared hideout everyone's decorations show as they're made. Without it, this mod doesn't load. |
+| **[Hideout Extensions](https://github.com/JRS-Mods/HideoutExtensions)** 1.5.0+ | **Required** | The siege's own areas, **Surveillance** (cameras, the camera alarm, shutters, night vision, thermal) and the **Barracks** (PIT teammates), each take one of its rooms. With its rooms built, the attackers tunnel up to one and blow through its wall as their second way in (otherwise it's your Emergency Wall door). Your built rooms and moved areas are in the siege, and in the shared hideout everyone's moves show as they happen. Without it, this mod doesn't load. |
 | **Fika** 2.4+ | Optional | Co-op: the host runs the siege and everyone defends the host's hideout; everyone needs the same version of this mod. A Fika headless can host it too. Needed for the **Shared Hideout**. Tested with 2.4.6. |
 | **PIT Fireteams** 1.1+ | Optional | Your AI teammates defend the hideout with you, muster in the Barracks (built for you) and walk about your hideout between raids. Attackers can't be recruited. Tested with 1.1.1. |
-| **SAIN** 4.5 (with BigBrain 1.5) | Optional | Smarter attackers, and suppressing fire. The siege steers them towards you when SAIN would have them sit in cover. Tested with 4.5.1. |
-| **CS Gas** 2.0 (with COMET 1.3 and WTT CommonLib) | Optional | Some sieges, PMCs and Black Division bring CS gas and gas masks: pack a mask yourself. Tested with CS Gas 2.0.1 and COMET 1.3.0. |
-| **Black Division** | Optional | One of the last waves you can get, from 50% defences. Without it, Raiders and Rogues come in their place. |
+| **SAIN** 4.5 (with BigBrain 1.5) | Optional, harder | Smarter attackers, and suppressing fire. The siege steers them towards you when SAIN would have them sit in cover. Tested with 4.5.1. |
+| **CS Gas** 2.0 | Optional, harder | Some sieges, PMCs and Black Division bring CS gas and gas masks: pack a mask yourself. Tested with 2.0.1. |
+| **COMET** 1.3 (with SAIN 4.5.1) | Optional, harder | Its combat AI drives the PMCs among the attackers as it does in a raid: crossfire, grenades and cover, so they're tougher to hold off. Tested with 1.3.0. |
+| **Black Division** | Optional, harder | One of the last waves you can get, from 50% defences. Without it, Raiders and Rogues come in their place. |
 | ↳ MoreBots (with its patcher), WTT CommonLib, WTT ContentBackport, SAIN | Needed by Black Division | Black Division won't load without all of these, and you get Raiders and Rogues. |
-| K9 Companion | Works alongside | Your dogs are shown to the other players in the shared hideout. Tested with 1.5.2. |
+| K9 Companion 1.6+ | Works alongside | Your dogs are shown to the other players in the shared hideout (1.6.0 or later). |
 | Extra Lives | Works alongside | A siege counts as a raid to it: you start with your lives, and going down is its downed and revive. |
 | WTT Armory | Works alongside | Tested with it installed. Black Division has loadouts that use it. |
 | ORBIT | Works alongside | Its bot brain stays out of the siege. Your other raids aren't affected. |
 | Bot Placement System, Waypoints | Works alongside | Tested with them installed. Nothing to set up. |
 | Vagabond | Works alongside | You can only defend when you're at your hideout; away from it, Decline or they help themselves while you're out. The siege doesn't move you on the map. |
 | Tushonka Territories | Works alongside | Its faction spawns and kill counter stay out of the siege. Your other raids aren't affected. |
+
+**Some of these make sieges harder.** SAIN and COMET make the attackers fight smarter, CS Gas has them gas you out, and Black Division brings the toughest last wave (with WTT Armory's kit). If it's too much, turn **Difficulty** down in F12.
 
 ## How a siege goes
 
@@ -97,7 +100,7 @@ The better defended the hideout they broke into, the more they take; a better Se
 
 ## The siege's areas
 
-Two areas of the siege's own, in the bar along the bottom of the hideout screen with the game's: built and upgraded from their icons like any other. Each needs a room of its own: one of your built extension rooms (Hideout Extensions) with no area in it, not a range. The Barracks takes a room split in two by a wall on pillars if there is one (the Annex far room), and Surveillance the largest of the rest. One without a room is locked and out of sight, with no icon on the overview, and a message in the hideout says which areas have none: build another room and come back into the hideout, and it takes the room by itself. Without Hideout Extensions at all, Surveillance stands in the Library's spot instead (with no furniture), so its cameras and shutters can still be built, and the Barracks stays locked. None takes more than 20 minutes to build.
+Two areas of the siege's own, in the bar along the bottom of the hideout screen with the game's: built and upgraded from their icons like any other. Each needs a room of its own: one of your built extension rooms (Hideout Extensions) with no area in it, not a range. The Barracks takes a room split in two by a wall on pillars if there is one (the Annex far room), and Surveillance the largest of the rest. One without a room is locked and out of sight, with no icon on the overview, and a message in the hideout says which areas have none: build another room and come back into the hideout, and it takes the room by itself. None takes more than 20 minutes to build.
 
 | Area | Level | Gives | Needs | Build time |
 |---|---|---|---|---|

@@ -13,12 +13,13 @@ namespace HideoutSiege
     [BepInDependency("com.fika.core", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("xyz.drakia.bigbrain", BepInDependency.DependencyFlags.SoftDependency)]
     // Required: the Defences (sandbags, steel, barbed wire, shields, cameras) are placed with it. Without it, BepInEx won't load this.
-    [BepInDependency("jrs.hideoutinteriors", "0.2.0")]
-    [BepInDependency("jrs.hideoutextensions", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("jrs.hideoutinteriors", "1.2.0")]
+    // Required: the siege's rooms (Surveillance, the Barracks), the tunnel, and the shared hideout's live layouts need it (1.5.0 has the hooks).
+    [BepInDependency("jrs.hideoutextensions", "1.5.0")]
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Id = "jrs.hideoutsiege";
-        public const string Version = "1.0.0";
+        public const string Version = "1.0.1";
 
         internal static ManualLogSource Log;
         internal static string Folder;
