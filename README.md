@@ -18,7 +18,7 @@ For SPT 4.1. Works alone or with Fika.
 | **COMET** 1.3 (with SAIN 4.5.1) | Optional, harder | Its combat AI drives the PMCs among the attackers as it does in a raid: crossfire, grenades and cover, so they're tougher to hold off. Tested with 1.3.0. |
 | **Black Division** | Optional, harder | One of the last waves you can get, from 50% defences. Without it, Raiders and Rogues come in their place. |
 | ↳ MoreBots (with its patcher), WTT CommonLib, WTT ContentBackport, SAIN | Needed by Black Division | Black Division won't load without all of these, and you get Raiders and Rogues. |
-| K9 Companion 1.6+ | Works alongside | Your dogs are shown to the other players in the shared hideout (1.6.0 or later). |
+| K9 Companion 1.5.3+ | Works alongside | Your dogs are shown to the other players in the shared hideout (1.5.3 or later). |
 | Extra Lives | Works alongside | A siege counts as a raid to it: you start with your lives, and going down is its downed and revive. |
 | WTT Armory | Works alongside | Tested with it installed. Black Division has loadouts that use it. |
 | ORBIT | Works alongside | Its bot brain stays out of the siege. Your other raids aren't affected. |
