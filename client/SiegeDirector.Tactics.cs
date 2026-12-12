@@ -391,8 +391,9 @@ namespace HideoutSiege
 
         // In a break, one of them looks down from the top of the stairs for a few seconds and goes back to tell the rest.
         // Nobody comes inside before the wave (a player's report: with the front door blown, the scout who came in to look
-        // round ran down on them mid-break), so he's held there like the rest waiting: shoot him and the wave starts, as with
-        // any of them, and with him dead they come in blind.
+        // round ran down on them mid-break), so he's held there like the rest waiting. He can be seen from inside through a
+        // blown front door, so shooting him doesn't end the break (a player's report: every break ended as he was shot, the
+        // next wave straight in): with him dead they come in blind, and that's all.
         private IEnumerator Scout(WaveSpec wave)
         {
             if (!Plugin.SmarterAttackers.Value || second == Second.None) yield break;
@@ -411,13 +412,23 @@ namespace HideoutSiege
             Vector3 spot = ScoutSpot();
             Waiting.Add(bot);
             waitingAt[bot] = spot;
+            lookingOut = bot;
             SiegeMoves.Put(bot, spot);
             Face(bot, StairSpot(AtTheDoorDistance) - spot);
             Plugin.Log.LogInfo($"[siege] A scout's looking down the stairs from {spot:F1}.");
             if (HideoutCopy.Unlocked(SiegeUnlocks.Detection)) SiegeMarkers.Breach(spot, Loc.K("marker.scout"));
             float watching = Time.time + ScoutLooks;
             while (Time.time < watching && bot != null && !bot.IsDead && !finished) yield return null;
-            if (bot == null || bot.IsDead || finished) { intel = null; Plugin.Log.LogInfo("[siege] The scout didn't come back: they come in blind."); yield break; }
+            lookingOut = null;
+            if (bot == null || bot.IsDead || finished)
+            {
+                intel = null;
+                Waiting.Remove(bot);
+                waitingAt.Remove(bot);
+                heldAt.Remove(bot);
+                Plugin.Log.LogInfo("[siege] The scout didn't come back: they come in blind.");
+                yield break;
+            }
             intel = (DefencesNear(SiegeBreach.Doorway - SiegeBreach.Outward * 2f), DefencesNear(SecondInside()));
             Plugin.Log.LogInfo($"[siege] The scout's back: {intel.Value.Front} defences at the front door, {intel.Value.Second} the other way.");
             // Let go with the rest if the wave began while he looked: then he's in it.
@@ -432,6 +443,9 @@ namespace HideoutSiege
 
         private bool scoutPending;
         private BotOwner scout;
+
+        // The scout while he looks: shooting him doesn't bring the wave early (HoldBroken).
+        private BotOwner lookingOut;
 
         // The free place to wait nearest the door: the top of the stairs, unless one of them's already there.
         private Vector3 ScoutSpot()

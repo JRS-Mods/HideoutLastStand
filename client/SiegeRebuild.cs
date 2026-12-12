@@ -12,12 +12,15 @@ namespace HideoutSiege
     internal sealed class SiegeRebuildSpot : InteractableObject
     {
         internal Transform Piece;
-        internal bool Steel;
+        // What it was ("kind.sandbags", "kind.steel", "kind.shield" or "kind.shutter"), and the materials it takes.
+        internal string KindKey = "kind.sandbags";
+        internal int Needs = 1;
     }
 
     /// <summary>
     /// Between waves, put back a defence they blew, with building materials you carry (a pack of nails, bolts, screws, metal
-    /// spare parts or insulating tape): one for sandbags, two for a steel barricade. Some attackers carry them.
+    /// spare parts or insulating tape): one for sandbags or a blast shield, two for a steel barricade or a security shutter.
+    /// Some attackers carry them.
     /// </summary>
     internal static class SiegeRebuild
     {
@@ -39,7 +42,7 @@ namespace HideoutSiege
         }
 
         /// <summary>In every game, as one's blown: a place to rebuild it from.</summary>
-        internal static void Blown(Transform piece, bool steel)
+        internal static void Blown(Transform piece, string kindKey)
         {
             if (piece == null) return;
             var go = new GameObject("Hideout Siege rebuild spot") { layer = LayerMask.NameToLayer("Interactive") };
@@ -49,7 +52,8 @@ namespace HideoutSiege
             box.size = new Vector3(1.2f, 1.2f, 1.2f);
             var spot = go.AddComponent<SiegeRebuildSpot>();
             spot.Piece = piece;
-            spot.Steel = steel;
+            spot.KindKey = kindKey;
+            spot.Needs = kindKey == "kind.steel" || kindKey == "kind.shutter" ? 2 : 1;
             spots.Add(spot);
         }
 
@@ -59,8 +63,8 @@ namespace HideoutSiege
         internal static EFT.UI.AvailableInteractionState ActionsFor(SiegeRebuildSpot spot, GamePlayerOwner owner)
         {
             var state = new EFT.UI.AvailableInteractionState();
-            string what = Loc.T(spot.Steel ? "kind.steel" : "kind.sandbags");
-            int needs = spot.Steel ? 2 : 1;
+            string what = Loc.T(spot.KindKey);
+            int needs = spot.Needs;
             if (SiegeState.Phase != SiegePhase.Intermission)
             {
                 state.Actions.Add(new EFT.UI.InteractionAction { Name = Loc.T("rebuild.betweenWaves", what), Disabled = true, Action = () => { } });
@@ -82,15 +86,29 @@ namespace HideoutSiege
             var have = Carried(player).Take(needs).ToList();
             if (have.Count < needs || spot == null || spot.Piece == null) return;
             var controller = player.InventoryController;
+            Vector3 at = spot.Piece.position;
+            int waiting = have.Count, used = 0;
+            void Back(bool took)
+            {
+                if (took) used++;
+                if (--waiting > 0) return;
+                if (used < needs)
+                {
+                    Plugin.Log.LogWarning($"[siege] Rebuilding the {spot.KindKey} at {at:F1}: only {used} of {needs} building materials could be used.");
+                    SiegeState.Notify(Loc.T("rebuild.failed"), 3f);
+                    return;
+                }
+                Net.Act($"rebuild:{at.x.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)}|{at.y.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)}|{at.z.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)}");
+                player.UpdateInteractionCast();
+            }
             foreach (var item in have)
             {
-                // Used up: gone, not dropped where it could be picked up again.
-                var gone = ItemManipulator.Remove(item, controller, false);
-                if (gone.Succeeded) controller.TryRunNetworkTransaction(gone);
+                // Used up: gone, not dropped where it could be picked up again. Asked as a plan (simulate) for the transaction
+                // to carry out: taken here as well, the transaction took it a second time, failed, and put it back in your bag.
+                var gone = ItemManipulator.Remove(item, controller, true);
+                if (gone.Failed) { Plugin.Log.LogWarning($"[siege] Couldn't use {item.ShortName.Localized()} to rebuild: {gone.Error}"); Back(false); continue; }
+                controller.TryRunNetworkTransaction(gone, result => Back(result.Succeed));
             }
-            Vector3 at = spot.Piece.position;
-            Net.Act($"rebuild:{at.x.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)}|{at.y.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)}|{at.z.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)}");
-            player.UpdateInteractionCast();
         }
 
         /// <summary>On the host: rebuild it, for everyone.</summary>

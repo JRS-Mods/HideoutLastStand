@@ -64,6 +64,8 @@ namespace HideoutSiege
 
         private static float? hushedFrom;
 
+        internal static bool Hushed => hushedFrom.HasValue;
+
         internal static AudioClip Clip(string name) => clips.TryGetValue(name, out AudioClip clip) ? clip : null;
 
         /// <summary>One of the sounds, from a place in the world (loud nearby, fading with distance), cut off after a while.</summary>

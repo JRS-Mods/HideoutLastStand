@@ -277,6 +277,7 @@ namespace HideoutSiege
             if (old > 0) Plugin.Log.LogInfo($"[siege] Took away {old} shutters left from before.");
             // In the hideout they go in its scene, so they go when it does.
             var world = hideout ? Comfort.Common.Singleton<GameWorld>.Instance : null;
+            blownBefore = hideout ? SiegeDoorUpgrades.Damage : HideoutCopy.Damage();
             var doorways = Doorways();
             // Surveillance level 1: the half of them nearest the front door, where they come in first. Level 2: every one.
             if (level < 2 && doorways.Count > 1)
@@ -361,6 +362,36 @@ namespace HideoutSiege
             rig.Door = door;
             rig.Swing = door == null ? swing : null;
             if (!front && rig.Door == null && rig.Swing == null) Plugin.Log.LogInfo($"[siege] Shutter {All.Count}: no door in its doorway.");
+            // Blown in an earlier siege and not rebuilt: it isn't there (in the hideout or a siege), only its rubble. Still
+            // fitted and counted, so every game numbers the shutters alike; one that isn't there is never anyone's way in.
+            if (SiegeDecor.ShutterBlown(s.position, blownBefore))
+            {
+                s.gameObject.SetActive(false);
+                if (!hideout) SiegeDecor.ShutterNotRebuilt();
+                Plugin.Log.LogInfo($"[siege] Shutter {All.Count} was blown in an earlier siege and hasn't been rebuilt: it isn't there.");
+            }
+        }
+
+        // What earlier sieges blew and nobody's rebuilt, as the shutters are fitted: the hideout's own in the hideout, the
+        // siege's hideout's (the host's) in a siege.
+        private static List<SiegeDamagePart> blownBefore;
+
+        /// <summary>
+        /// In the hideout, every couple of seconds: a shutter repaired while you're here is back, standing where it was.
+        /// </summary>
+        internal static void HideBlown(List<SiegeDamagePart> damage)
+        {
+            if (!inHideout) return;
+            blownBefore = damage;
+            for (int i = 0; i < All.Count; i++)
+            {
+                var s = All[i];
+                if (s == null) continue;
+                bool blown = SiegeDecor.ShutterBlown(s.position, damage);
+                if (s.gameObject.activeSelf != blown) continue;
+                s.gameObject.SetActive(!blown);
+                Plugin.Log.LogInfo($"[siege] Shutter {i + 1} {(blown ? "was blown and isn't rebuilt: taken out of the hideout" : "is rebuilt: back in the hideout")}.");
+            }
         }
 
         // Which side of its doorway a door swings to (one way or the other along through), and where its hinge is. False if

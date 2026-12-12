@@ -421,10 +421,19 @@ namespace HideoutSiege
             string owner = string.IsNullOrEmpty(stock.Owner) ? null : stock.Owner;
             var used = new Dictionary<string, int>();
             var plan = new Dictionary<Transform, Slot>();
+            // Loaded cases first, in stash order (an empty one first in the stash had the sentry stand there with nothing to
+            // fire while a loaded one sat unused); empty ones after, so one placed past what's loaded still has its box to load.
+            var ordered = new Dictionary<string, List<Case>>();
+            List<Case> CasesOf(string who)
+            {
+                if (ordered.TryGetValue(who ?? "", out var known)) return known;
+                var list = who == owner || who == null ? stock.Guns : stock.Cases.TryGetValue(who, out var theirs) ? theirs : null;
+                return ordered[who ?? ""] = list?.OrderBy(c => (c.Rounds?.Sum(r => r.Count) ?? 0) > 0 ? 0 : 1).ToList();
+            }
             Case Take(string who, out string from)
             {
                 from = who;
-                var list = who == owner || who == null ? stock.Guns : stock.Cases.TryGetValue(who, out var theirs) ? theirs : null;
+                var list = CasesOf(who);
                 used.TryGetValue(who ?? "", out int n);
                 if (list == null || n >= list.Count) return null;
                 used[who ?? ""] = n + 1;

@@ -180,9 +180,16 @@ namespace HideoutSiege
                 string me = hideout._session?.Profile?.Id;
                 if (controller == null || me == null) { NotificationManager.DisplayWarningNotification(Loc.T("sentry.notNow")); return; }
                 string id = SiegeGun.CaseFor(decor, me, out int rounds, out string why);
-                if (id == null) { NotificationManager.DisplayWarningNotification(why); return; }
-                if (!controller.TryFindItem(id, out Item found) || !(found is CompoundItem box))
+                if (id == null) { Plugin.Log.LogInfo($"[siege] The sentry at {decor.position:F1} can't be loaded: {why}"); NotificationManager.DisplayWarningNotification(why); return; }
+                // The hideout's own inventory first, then your stash as your profile has it: in the shared hideout the case
+                // wasn't found the first way though it was in your stash (a player's report).
+                Item found = null;
+                if (!controller.TryFindItem(id, out found) || found == null)
+                    found = hideout._session?.Profile?.Inventory?.Stash?.GetAllItems().FirstOrDefault(i => i.Id == id)
+                        ?? controller.Inventory?.Stash?.GetAllItems().FirstOrDefault(i => i.Id == id);
+                if (!(found is CompoundItem box))
                 {
+                    Plugin.Log.LogInfo($"[siege] The sentry at {decor.position:F1} fires from case {id}, which isn't in the hideout's inventory or your stash{(found != null ? $" as a case (it's a {found.GetType().Name})" : "")}.");
                     NotificationManager.DisplayWarningNotification(Loc.T("sentry.caseGone"));
                     return;
                 }

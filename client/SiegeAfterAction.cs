@@ -79,6 +79,13 @@ namespace HideoutSiege
             bool dead = watching.HealthController != null && !watching.HealthController.IsAlive;
             watching = null;
             float minutes = (Time.time - startedAt) / 60f;
+            // Left before they broke in: nothing happened to report (it said "Overrun" for a practice left in its countdown).
+            if (SiegeExit.BackedOut)
+            {
+                Pending = null;
+                Plugin.Log.LogInfo("[siege] After-action: left before they broke in, nothing to report.");
+                return;
+            }
             bool held = ended == SiegePhase.Won;
             // Endless is held as far as the last wave cleared.
             int cleared = mode == SiegeLauncher.Endless ? Mathf.Max(0, held ? waves - 1 : waves - 1) : held ? waves : Mathf.Max(0, waves - 1);

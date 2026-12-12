@@ -242,7 +242,17 @@ namespace HideoutSiege
 
         internal static void End()
         {
-            if (Instance != null) Destroy(Instance.gameObject);
+            if (Instance != null)
+            {
+                // Stopped now, not at the end of the frame when Destroy gets to it. Left to then, a siege you'd left before the
+                // breach carried on through that frame after its state was cleared: it blew the door of a hideout being taken
+                // down, sealed it up again and set the phase to Fighting, so its wave stayed on screen back home and the next
+                // siege skipped sealing (its stations' boxes stayed in front of the racks).
+                Instance.finished = true;
+                Instance.StopAllCoroutines();
+                Instance.enabled = false;
+                Destroy(Instance.gameObject);
+            }
             Instance = null;
         }
 
@@ -290,6 +300,7 @@ namespace HideoutSiege
         private IEnumerator Start()
         {
             while (!Ready()) yield return new WaitForSeconds(.5f);
+            StartCoroutine(TeammatesInside());
             spawner = Singleton<IBotGame>.Instance.BotsController.BotSpawner;
             spawnPoints.AddRange(SiegeMap.Entrances);
 
@@ -396,6 +407,7 @@ namespace HideoutSiege
             // The first wave's charges: the front door's one of them, however many times its upgrades made them set one.
             WaveCharges(0);
             TakeCharge("the front door");
+            frontDown = true;
             SiegeBreach.Blow();
             SiegeMarkers.Breach(SiegeBreach.FrontCharge, Loc.K("place.frontDoor"));
             FlashThrough(SiegeBreach.Doorway, 0);
@@ -539,7 +551,8 @@ namespace HideoutSiege
         // What this siege broke, for the server to keep until it's repaired.
         private readonly List<SiegeDamagePart> broke = new List<SiegeDamagePart>();
 
-        private void Broke(string kind, string name, Vector3 at) => broke.Add(new SiegeDamagePart { Kind = kind, Name = name, X = at.x, Y = at.y, Z = at.z });
+        // A placed defence's Hideout Interiors id goes with it, so it's that one that sits out until it's rebuilt, wherever it's moved.
+        private void Broke(string kind, string name, Vector3 at, string key = null) => broke.Add(new SiegeDamagePart { Kind = kind, Name = name, X = at.x, Y = at.y, Z = at.z, Key = key });
 
         // Said once, as it ends: never for a practice.
         private void ReportDamage()
@@ -867,6 +880,20 @@ namespace HideoutSiege
             }
         }
 
+        // Your teammates stay your side of the front door until it's down (PIT may start them out on the stairs), checked
+        // from the start (PIT's come in a few seconds after you) through the camera and the countdown.
+        private bool frontDown;
+
+        private IEnumerator TeammatesInside()
+        {
+            while (!finished && !frontDown)
+            {
+                try { SiegeGuard.KeepInside(); }
+                catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't keep your teammates inside: " + e.Message); }
+                yield return new WaitForSeconds(.5f);
+            }
+        }
+
         // Left to think for themselves on the stairs, attackers who know you're somewhere inside take cover up there and stay.
         // So they come through the door on their own legs first, and start thinking once they're in or someone's close.
         private IEnumerator RushIn(BotOwner bot)
@@ -922,6 +949,7 @@ namespace HideoutSiege
             if (Defenders().Any(d => Vector3.Dot(d.Position - SiegeBreach.Doorway, SiegeBreach.Outward) > LeftByTheDoor)) return "someone went out of the front door";
             foreach (var bot in Waiting)
             {
+                if (!ReferenceEquals(lookingOut, null) && ReferenceEquals(bot, lookingOut)) continue;
                 if (bot == null || bot.IsDead) return "one of them was killed";
                 // A bot whose body has already gone (being taken off the map) has nothing to ask: the throw would have
                 // stopped the whole siege, which runs in the coroutine this is called from.
@@ -1271,7 +1299,9 @@ namespace HideoutSiege
                 if (finished) return;
                 foreach (var profile in data.Profiles) SiegeNvg.Equip(profile);
                 if (bossHealth > 1f) foreach (var profile in data.Profiles) Toughen(profile, bossHealth);
-                var point = staging ? HiddenSpawn() : spawnPoints[0];
+                // Out of sight whenever there's somewhere hidden, mid-wave too: one who appeared on the stairs could be
+                // seen (and shot) through the blown front door as he came, which looked like him spawning in front of you.
+                var point = HiddenSpawn();
                 arriving.Add(Time.time);
                 spawner.SpawnBotsInZoneOnPositions(new List<ISpawnPoint> { point.SpawnPoint }, SiegeMap.Zone, data, OnSpawned);
             }
@@ -2031,7 +2061,7 @@ namespace HideoutSiege
                 if (!holding)
                 {
                     SiegeState.Set("defencesLost", (++defencesLost).ToString());
-                    if (wall != null) Broke("defence", SiegeDecor.Kind(wall), wall.position);
+                    if (wall != null) Broke("defence", SiegeDecor.Kind(wall), wall.position, SiegeDecor.IdOf(wall));
                 }
             }
             EndBreach(bot);

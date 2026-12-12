@@ -19,7 +19,7 @@ namespace HideoutSiege
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Id = "jrs.hideoutsiege";
-        public const string Version = "1.0.0";
+        public const string Version = "1.0.1";
 
         internal static ManualLogSource Log;
         internal static string Folder;
@@ -36,6 +36,8 @@ namespace HideoutSiege
         internal static ConfigEntry<bool> TriggerNow, SharedButton;
         internal static ConfigEntry<bool> ShowCountdown, KillCounter, BreachMarkers, CamBlips, CamBeep, CarrierMarker, AlarmShutters, VaryPrep, Reinforcements, SiegeEvents, SmarterAttackers, Objectives, TeammatesHold;
         internal static ConfigEntry<SiegeDifficulty> Difficulty;
+        internal static ConfigEntry<SiegeFrequency> Frequency;
+        internal static ConfigEntry<float> MinHours, MaxHours;
         internal static ConfigEntry<bool> LeanShadows, LeanBodies, LeanAnimators, LeanReflections;
         internal static ConfigEntry<SiegeLeanPreset> LeanPreset;
         internal static ConfigEntry<int> LeanLights;
@@ -61,6 +63,12 @@ namespace HideoutSiege
             LastWaveShares.Bind(Config);
             LootTime = Config.Bind("Siege", "Seconds to loot after winning", 60f, Describe("Siege", "secondsToLootAfterWinning", new AcceptableValueRange<float>(10f, 900f), advanced: true));
             Difficulty = Config.Bind("Siege", "Difficulty", SiegeDifficulty.Normal, Describe("Siege", "difficulty"));
+            Frequency = Config.Bind("Siege", "Invasion frequency", SiegeFrequency.Server, Describe("Siege", "invasionFrequency"));
+            MinHours = Config.Bind("Siege", "Custom frequency: fewest hours between", 1f, Describe("Siege", "customMinHours", new AcceptableValueRange<float>(.25f, 48f), advanced: true));
+            MaxHours = Config.Bind("Siege", "Custom frequency: most hours between", 3f, Describe("Siege", "customMaxHours", new AcceptableValueRange<float>(.25f, 48f), advanced: true));
+            Frequency.SettingChanged += (_, __) => SiegeBackend.FrequencyChanged();
+            MinHours.SettingChanged += (_, __) => { if (Frequency.Value == SiegeFrequency.Custom) SiegeBackend.FrequencyChanged(); };
+            MaxHours.SettingChanged += (_, __) => { if (Frequency.Value == SiegeFrequency.Custom) SiegeBackend.FrequencyChanged(); };
             VaryPrep = Config.Bind("Siege", "Preparation time varies", true, Describe("Siege", "preparationTimeVaries", null, advanced: true));
             SiegeEvents = Config.Bind("Siege", "Siege events", true, Describe("Siege", "siegeEvents", null, advanced: true));
             Objectives = Config.Bind("Siege", "Objectives", true, Describe("Siege", "objectives", null, advanced: true));
@@ -201,6 +209,7 @@ namespace HideoutSiege
             SiegeDoorUpgrades.Update,
             SiegeAreas.Update,
             SiegeCrew.Update,
+            SiegeHideoutSounds.Update,
             SiegeShutters.HideoutTick,
             SiegeSentryArc.HideoutTick,
             SiegeSentryLoad.Update,

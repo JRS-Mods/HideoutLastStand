@@ -7,6 +7,28 @@ namespace HideoutSiege
     public enum SiegeDifficulty { Easy, Normal, Hard, Hardcore }
 
     /// <summary>
+    /// How often your own hideout's invaded: as the server's set (Server), one of its presets, or the hours you set (Custom).
+    /// The presets' hours are the server's own (server/SiegeRoutes.cs, Hours).
+    /// </summary>
+    public enum SiegeFrequency { Server, Casual, Normal, Hardcore, Custom }
+
+    internal static class SiegeFrequencies
+    {
+        /// <summary>The hours between invasions to ask the server for: none to go by its own.</summary>
+        internal static (double? Min, double? Max) Hours()
+        {
+            switch (Plugin.Frequency?.Value ?? SiegeFrequency.Server)
+            {
+                case SiegeFrequency.Casual: return (6, 12);
+                case SiegeFrequency.Normal: return (3, 8);
+                case SiegeFrequency.Hardcore: return (1, 3);
+                case SiegeFrequency.Custom: return (Plugin.MinHours.Value, Plugin.MaxHours.Value);
+                default: return (null, null);
+            }
+        }
+    }
+
+    /// <summary>
     /// The host's difficulty, and what it changes: how big the waves are, how good a shot they are, and (on the server) how
     /// much they take if they win. The other players go by the host's, as the host says it.
     /// </summary>

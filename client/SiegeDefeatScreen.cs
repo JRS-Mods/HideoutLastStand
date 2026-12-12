@@ -248,7 +248,20 @@ namespace HideoutSiege
         /// <summary>If the game moves on from the screen it was shown over (Escape, say), it goes too, as BACK.</summary>
         internal static void Update()
         {
-            if (showing == null || copy == null) return;
+            if (showing == null) return;
+            // A raid under it (one drawn on the menu, and a raid started without NEXT): it isn't left over the raid with the
+            // cursor the raid's and the menu's clicks still held. A defeat comes back at the next menu; a report's gone.
+            // The hideout is a game too, running the whole time it's loaded (the menu included): only a raid's world counts.
+            var game = Comfort.Common.Singleton<AbstractGame>.Instance;
+            var world = Comfort.Common.Singleton<GameWorld>.Instantiated ? Comfort.Common.Singleton<GameWorld>.Instance : null;
+            if (game != null && world != null && !(world is HideoutGameWorld)
+                && (game.Status == GameStatus.Starting || game.Status == GameStatus.Started || game.Status == GameStatus.Running))
+            {
+                Plugin.Log.LogInfo($"[siege] A raid's begun under the {(showing.Report ? "after-action report" : "defeat screen")}: closed.");
+                Close(false);
+                return;
+            }
+            if (copy == null) return;
             var screens = EFT.UI.Screens.EftScreenManager.Instance;
             if (screens == null || under == EFT.UI.Screens.EEftScreenType.None) return;
             if (!screens.CheckCurrentScreen(under)) Close(false);

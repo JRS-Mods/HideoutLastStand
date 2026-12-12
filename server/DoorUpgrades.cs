@@ -138,8 +138,8 @@ public sealed class DoorRouter(JsonUtil json, ProfileHelper profiles) : StaticRo
 
 /// <summary>
 /// The client starts a door upgrade the way it starts any hideout improvement (HideoutImproveArea with the items you handed
-/// over), giving the upgrade's id. For one of those this checks it may start, that the items cover its cost, takes them
-/// as the game does (money from a stack, everything else whole) and starts it. Any other id goes on (to the game, or to
+/// over), giving the upgrade's id. For one of those this checks it may start, that the items cover its cost, takes from
+/// each stack as many as were handed over from it and starts it. Any other id goes on (to the game, or to
 /// another mod doing the same, such as Hideout Extensions).
 /// </summary>
 [Injectable]
@@ -181,12 +181,11 @@ public sealed class DoorUpgradePatch : AbstractPatch
             // Gone already (the same thing handed in twice): nothing more to take.
             Item? item = pmcData.Inventory!.Items!.FirstOrDefault(i => i.Id == handed.Id);
             if (item is null) continue;
-            if (payments.IsMoneyTpl(item.Template) && item.Upd?.StackObjectsCount is double stack && stack > (handed.Count ?? 0))
-            {
-                item.Upd.StackObjectsCount -= handed.Count ?? 0;
-                continue;
-            }
-            inventory.RemoveItem(pmcData, item.Id, sessionId, output);
+            // From each stack only as many as were handed over from it, money or not: with a mod that stacks building
+            // materials, taking a stack whole (as the game does with all but money) cost a stack of 25 for 3.
+            double take = Handed(item, handed);
+            if (take >= (item.Upd?.StackObjectsCount ?? 1)) inventory.RemoveItem(pmcData, item.Id, sessionId, output);
+            else inventory.RemoveItemByCount(pmcData, item.Id, (int)take, sessionId, output);
         }
         var started = new HideoutImprovement { Completed = false, ImproveCompleteTimestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + upgrade.TakesSeconds };
         pmcData.Hideout!.Improvements ??= new Dictionary<MongoId, HideoutImprovement>();
@@ -210,13 +209,18 @@ public sealed class DoorUpgradePatch : AbstractPatch
             Item? item = pmc.Inventory?.Items?.FirstOrDefault(i => i.Id == h.Id);
             if (item == null) return SiegeLang.In(language, "refused.gone");
             if (cost.All(c => new MongoId(c.Template) != item.Template)) return SiegeLang.In(language, "refused.notCost", item.Template);
-            // Money counts for what's asked of the stack, never more than it holds (all of it is taken then).
-            double count = payments!.IsMoneyTpl(item.Template) ? Math.Min(h.Count ?? 0, item.Upd?.StackObjectsCount ?? 1) : item.Upd?.StackObjectsCount ?? 1;
-            given[item.Template] = given.GetValueOrDefault(item.Template) + count;
+            given[item.Template] = given.GetValueOrDefault(item.Template) + Handed(item, h);
         }
         foreach (var (template, count) in cost)
             if (given.GetValueOrDefault(new MongoId(template)) < count) return SiegeLang.In(language, "refused.notEnough", template);
         return null;
+    }
+
+    // How much of a stack was handed over: what the client asked of it, never more than it holds (all of it if it didn't say).
+    private static double Handed(Item item, HideoutItem handed)
+    {
+        double stack = item.Upd?.StackObjectsCount ?? 1;
+        return handed.Count is double asked && asked > 0 ? Math.Min(asked, stack) : stack;
     }
 }
 

@@ -2,6 +2,38 @@
 
 What changed in each version of Tushonka: Hideout Last Stand, newest first. How everything works now is in the [README](README.md).
 
+## 1.0.1 (12 December 2026)
+
+### Added
+
+- **Invasion frequency in F12.** Choose how often your own hideout's invaded: the server's setting, Casual (6 to 12 hours), Normal (3 to 8), Hardcore (1 to 3), or Custom hours of your own. A change counts at once: an invasion due later than the new longest gap comes sooner. A server can turn it off (`PlayersSetFrequency` in config.json), and the shared hideout always goes by the server's.
+
+### Fixed
+
+- **A door upgrade or repair could take a whole stack of a building material.** With a mod that stacks them, a cost of 3 bolts took the whole stack of 25. Only what it costs is taken now. (Building the siege's areas had the same problem: Hideout Extensions 1.5.1 fixes that for every area.)
+
+- **PIT Fireteams teammates went out to kill the man with the charge before the breach.** PIT starts your teammates where the raid starts you, which could be out on the stairs among the attackers waiting there. Until the front door goes, a teammate on the stairs side of it is put back inside at his post.
+- **Leaving a siege before the breach left its wave on screen, and the next siege's racks half out of reach.** The siege carried on for a moment after you'd gone: it blew the door, set the wave going and sealed the hideout up again, so the wave and its countdown stayed over the hideout's screens, and the next siege thought it was already sealed (the stations' boxes stayed in front of the racks). It stops the moment you leave now.
+- **Rebuilding a blown defence between waves did nothing.** Your building material flashed in your bag and stayed there, and nothing was rebuilt. It's used up now and the defence comes back.
+- **A blown shutter's rebuild said "sandbags".** It names what was blown (a shutter, a blast shield, a steel barricade or sandbags), and a shutter takes two building materials, as a steel barricade does.
+- **A sentry could vanish from your sieges.** Your defences are paid for in defence points, and the sentry was counted last: sandbags and barricades took the points first and the sentry was what sat out, without a word. The points for the sentries you've placed come first now. Anything placed near something blown in an earlier siege also sat out until your defences were rebuilt; now only the thing that was blown does. Whatever sits a siege out for either reason is said on screen as it starts.
+- **A repair that finished while you were in the hideout didn't seem to have happened.** Its rubble stayed where it was, and the repair was offered again for its full cost, until you'd left the hideout and come back. What it mended is mended as soon as it's done now.
+- **Blown defences still stood in the hideout**, though they sat your sieges out until they were rebuilt. They're gone from the hideout too now, leaving their rubble and their repair, and come back when they're rebuilt. A blown shutter also came back in the next siege as if nothing had happened: it's left out now, like the rest. A blown defence moved in decor mode is still the one that was blown.
+- **Where to repair what a siege broke wasn't easy to find.** As well as at the Security station, looking down at the rubble where something was blown gives you its repair there (in a doorway, the door there offers it too). The rubble itself was often missing: it was put down as you came into the hideout, before its floor was there to put it on, and in Hideout Extensions' rooms it never found the floor at all.
+- **A sentry could stand with nothing to fire.** With more than one sentry case in your stash, it took the first, even an empty one, while a loaded one sat unused. Loaded cases are used first now.
+- **Leaving a practice before the breach gave an "Overrun" report.** Nothing happened, so there's no report now.
+- **A report left up on the main menu stayed over the next raid**, with the cursor the raid's, so NEXT couldn't be clicked. It closes when a raid starts (a defeat's screen comes back at the next menu).
+- **A defeat screen left for the main menu showed faintly behind it, and NEXT couldn't be clicked.** The fix above took the hideout (which the game runs the whole time it's loaded) for a raid starting, and closed the screen as soon as it was drawn, every frame.
+- **Every break between waves ended at once.** In a break their scout looks down the stairs, and through a blown front door you can see him: shooting him (or a teammate shooting him, or one of those waiting up the stairs) started the next wave straight away. Shooting the scout only means they come in blind now, and your teammates keep to their posts rather than going up the stairs after the ones waiting.
+- **Attackers appeared on the stairs in front of you.** Those sent mid-wave (the two who slip in ahead of one) appeared at the foot of the stairs, in sight through the blown front door. They come from out of sight now, as the rest do.
+- **PIT Fireteams teammates rubber-banded and stood at doors.** What stops anyone being moved through a wall took an open door's leaf for one, and refused a teammate's every step round it.
+- **A practice cost your PIT Fireteams teammates their kit.** One killed in a practice lost what he carried, as in a raid, and came to the next siege with no gun. A practice risks nothing of theirs now either.
+- **Teammates hired while you were in the hideout didn't come to the Barracks** until you'd left and come back (and in the shared hideout not even then). They come as you hire them.
+- **The shared hideout's generator could show no fuel**, coming into it from your own hideout: it kept your own hideout's (empty) generator, though the shared one's fuel was still there.
+- **The sentry's Load said its case wasn't in your stash** in the shared hideout. Your stash is looked through for it as well.
+- **The threat board could show a siege late.** It's asked again each time it's opened.
+- **Guns being loaded were loud over the deploying countdown.** The game's sound is off from the siege's loading screen until the camera comes on.
+
 ## 1.0.0 (6 December 2026)
 
 The big one: a shared hideout for everyone on a Fika server, rooms of the siege's own, cameras and shutters, sentries, objectives, events, smarter attackers, PIT Fireteams teammates who defend with you, practice and endless sieges, and a lot of fixes. Everything since 0.3.1:

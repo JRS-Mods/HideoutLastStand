@@ -69,6 +69,8 @@ The door is whichever one your Security level has: wood, grille or steel. An unb
   | Blast shield | 3 | A plate on castors with a vision slot: it stops bullets, and stood behind it you're spared most of a blast. |
   | Security camera | 4 | On a post. Watched from the monitors and the Security station's console, once the Surveillance area has CCTV. While a wave's on, anyone of theirs a camera sees shows on your screen as a red blip through the walls, with the room they're in. |
   | Security camera (bracket) | 4 | The same camera on a small bracket, with no post: put it wherever you like with Hideout Interiors' arrows and rings (high on a wall, on the ceiling, on a shelf, tilted down at a doorway) and it sees the way you've pointed it. Watched the same way. |
+- **Defence points:** each piece you place costs points: a sentry 8, a steel barricade or a shutter 3, a blast shield or a camera 2, anything else 1. You have 12 at Security level 0, 16 at level 1, 22 at level 2 and 28 at level 3, and 6 more with **Extra barricades** from the Security station. What's over your points sits the siege out, and a line on screen says so as it starts. Your sentries get their points first.
+- **Blown defences:** between waves, walk up to where one was blown and rebuild it there with building materials you carry (packs of nails, bolts or screws, metal spare parts, insulating tape): one for sandbags or a blast shield, two for a steel barricade or a shutter. Some attackers carry them. Whatever's still blown when the siege ends stays broken in your hideout (a practice never breaks anything), and so does a blown front door or a wall they came through: there's rubble where each one was. A blown defence isn't there, in your hideout or your sieges, and a blown front door's upgrades don't hold, until it's repaired (in Hideout Interiors' decor mode a blown one shows, so you can move it or take it away; moved, it's still blown). Look down at the rubble, or go to the Security station, for **Repair the front door**, **Patch the wall** or **Rebuild your defences**: each is built from your stash like an upgrade, and costs more the more there is to repair.
 - **Second way in:** from wave 2, about half of each wave comes another way. With Hideout Extensions' rooms built, they've dug a tunnel up to the wall of one of them, a room picked at random each invasion (one well away from the front door, where there's a choice): as that wave starts, the wall's blown and they come through it. The hole's ragged and scorched, and through it there's a dug tunnel with a bank of earth across it; they wait round the far side of the bank, out of your sight. You can't go into the tunnel, or past the cultist room's gate where the rest wait: walking in stops you where you were. The tunnel is never dug right alongside another room. Otherwise, if your Emergency Wall still has its door shut with nothing but that door leading past it, they blow it from the far side. In a hideout built out past the wall, where the far side is one of your own rooms, or if you could see them waiting there, nobody comes that way and the whole wave comes by the front door. Either way there's a warning and a short fuse, and there's never more than the one: the front door and this.
 
   ![THEY'RE COMING THROUGH A WALL: the second way in](https://raw.githubusercontent.com/JRS-Mods/HideoutLastStand/main/screenshots/gifs/04_through_the_wall.gif)
@@ -243,13 +245,16 @@ Press F12 (BepInEx Configuration Manager) and look under "Tushonka: Hideout Last
 | Camera mode key / Camera preview key | F5 / F6 | Normal, night vision and thermal while watching your cameras; the live picture while placing one. |
 | Shared Hideout button | On | With Fika, the SHARED HIDEOUT button on the main menu. |
 | Performance (each setting) | as the preset | The preset's parts one by one: lights casting shadows, small things' shadows and distance, bodies, detail, props and reflections. |
+| Invasion frequency | Server | How often your own hideout's invaded: the server's setting, Casual (6 to 12 hours), Normal (3 to 8), Hardcore (1 to 3), or Custom (the two hours below). A change counts at once. |
+| Custom frequency: fewest / most hours between | 1 / 3 | With Custom, the shortest and longest gap between invasions. |
 | Invade my hideout now | Off | Turn on at the menu to get the alert straight away. |
 
-How often invasions happen is set in `SPT_Runtime\user\mods\HideoutSiege.Server\config.json`, which is created the first time the server runs:
+How often invasions happen is set in `SPT_Runtime\user\mods\HideoutSiege.Server\config.json`, which is created the first time the server runs (each player can choose their own in F12 instead, unless it's turned off here):
 
 | Setting | Default | What it does |
 |---|---|---|
 | MinHoursBetween / MaxHoursBetween | 3 / 8 | Real hours between invasions after you win. |
+| PlayersSetFrequency | true | Each player's Invasion frequency (F12) counts for their own hideout. Off, everyone goes by the hours here. The shared hideout always does. |
 | HoursAfterDefeat | 2 | Real hours before they come back if you lose. |
 | InvadedOnFirstRun | true | A profile's first check starts invaded. |
 | StashBoxColumns / StashBoxRows | 10 / 6 | The size of each player's stash box in the siege: how much they can put away. Restart the server after changing it. |

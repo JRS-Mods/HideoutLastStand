@@ -595,6 +595,9 @@ namespace HideoutSiege
         private static void Prefix(ref IEnumerable<CountTypeBotWave> external)
         {
             if (!SiegeLauncher.Selected) return;
+            // The game's sound off from here, not from the raid's start: everyone's guns are loaded as they're made, through
+            // the deploying countdown, and that was loud over it (a player's report). It comes back as the camera comes on.
+            SiegeSounds.Hush(true);
             try
             {
                 expected = SiegeDirector.Expected();

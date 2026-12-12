@@ -45,10 +45,19 @@ namespace HideoutSiege
             post = watch = default;
             if (bot == null || bot.IsDead || Plugin.TeammatesHold == null || !Plugin.TeammatesHold.Value || Net.IsClient || !SiegeLauncher.InSiege) return false;
             if (!Teammate(bot)) return false;
-            // Fighting: PIT's and SAIN's.
+            // Fighting: PIT's and SAIN's. Not for one of them waiting up the stairs, who's held and can't fight back: with the
+            // front door blown, teammates saw them from inside and ran up the stairs after them, and as one was hit the next
+            // wave came at once (a player's report: no break at all). They stay at their posts till the wave comes.
             var memory = bot.Memory;
-            if (memory == null || memory.GoalEnemy != null || memory.IsUnderFire) return false;
+            if (memory == null || memory.IsUnderFire) return false;
+            if (memory.GoalEnemy != null && !HeldOutside(memory.GoalEnemy.Person)) return false;
             return PostOf(bot, out post, out watch);
+        }
+
+        private static bool HeldOutside(IPlayer enemy)
+        {
+            var bot = (enemy as Player)?.AIData?.BotOwner;
+            return bot != null && SiegeDirector.Waiting.Contains(bot) && !SiegeDirector.Breachers.Contains(bot);
         }
 
         /// <summary>Under the siege's layer: to his post, or at it, still and watching the way in.</summary>
@@ -79,6 +88,39 @@ namespace HideoutSiege
             bot.Mover.SetTargetMoveSpeed(off > 6f ? 1f : .7f);
             bot.Steering.LookToMovingDirection();
             Doors(bot);
+        }
+
+        /// <summary>
+        /// Until the front door's down: a teammate on the stairs side of it is put inside, at his post. PIT starts them where
+        /// the raid starts you, which can be out on the stairs among the attackers waiting there (who are held, and can't
+        /// fight back): they went for the one with the charge, and the breach never came.
+        /// </summary>
+        internal static void KeepInside()
+        {
+            if (Net.IsClient) return;
+            foreach (var player in SiegeDirector.Teammates().ToList())
+            {
+                var bot = player.AIData?.BotOwner;
+                if (bot == null || bot.IsDead || bot.GetPlayer == null) continue;
+                if (!OutFront(player.Position)) continue;
+                Vector3 spot;
+                if (Teammate(bot) && PostOf(bot, out var post, out _)) spot = post;
+                else if (NavMesh.SamplePosition(SiegeBreach.Doorway - SiegeBreach.Outward * 5f, out var hit, 3f, All)) spot = hit.position;
+                else continue;
+                bot.Mover?.Stop();
+                SiegeMoves.Put(bot, spot);
+                Plugin.Log.LogInfo($"[siege] Your teammate {bot.Profile?.Nickname} was outside the front door at {player.Position:F1} before the breach: put inside at {spot:F1}.");
+            }
+        }
+
+        // Out past the front door: the stairs and up them. Past its line alone isn't enough: that line runs on through Hideout
+        // Extensions' West hall and South wing, which are inside. The stairs keep within a few metres of the way out of the door,
+        // and climb.
+        private static bool OutFront(Vector3 at)
+        {
+            Vector3 from = at - SiegeBreach.Doorway, outward = SiegeBreach.Outward.normalized, across = Vector3.Cross(Vector3.up, outward).normalized;
+            if (Vector3.Dot(from, outward) < .3f) return false;
+            return Mathf.Abs(Vector3.Dot(from, across)) < 6f || from.y > 1.2f;
         }
 
         // Bleeding, a damaged part (the game's own measure, its bots' PART_PERCENT_TO_HEAL), or a broken limb: the game's own

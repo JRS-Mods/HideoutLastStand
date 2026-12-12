@@ -1016,6 +1016,7 @@ namespace HideoutSiege.Dev
         {
             var world = Singleton<GameWorld>.Instance;
             var me = world?.MainPlayer;
+            try { Fixes1209.Tick(this, shots); } catch (Exception e) { Logger.LogWarning("[fix] " + e); }
             if (me != null && !(world is HideoutGameWorld))
                 try { Tours.InRaid(me, !IsCoopClient); } catch (Exception e) { Logger.LogWarning("[show] " + e.Message); }
             if (me != null && SiegeLauncher.InSiege)
@@ -1043,7 +1044,7 @@ namespace HideoutSiege.Dev
                     if (Time.realtimeSinceStartup < stunShotsUntil && nextShot - Time.realtimeSinceStartup > 1.2f) nextShot = Time.realtimeSinceStartup + 1.2f;
                     if (Time.realtimeSinceStartup >= stunShotsUntil && !stunDone) { stunDone = true; Logger.LogInfo("[siege] Stun pictures done."); }
                 }
-                if (SiegeState.Phase == SiegePhase.Prep && !hid && Environment.GetEnvironmentVariable("SIEGE_HIDE") != null && (roomViews == null || roomView >= roomViews.Count || Environment.GetEnvironmentVariable("SIEGE_ROOMCAM") == null))
+                if (SiegeState.Phase == SiegePhase.Prep && !hid && !Fixes1209.HoldHide && Environment.GetEnvironmentVariable("SIEGE_HIDE") != null && (roomViews == null || roomView >= roomViews.Count || Environment.GetEnvironmentVariable("SIEGE_ROOMCAM") == null))
                 {
                     hid = true;
                     if (Environment.GetEnvironmentVariable("SIEGE_HIDE") == "room") HideInRoom(me);
@@ -1145,7 +1146,7 @@ namespace HideoutSiege.Dev
                     }
                 }
             }
-            if (Environment.GetEnvironmentVariable("SIEGE_OPENHIDEOUT") != null && stage == 0 && backAt > 0f && !hideoutSeen && Time.realtimeSinceStartup - backAt > 8f && !Tours.FinalBoard(this))
+            if (Environment.GetEnvironmentVariable("SIEGE_OPENHIDEOUT") != null && stage == 0 && backAt > 0f && !hideoutSeen && Time.realtimeSinceStartup - backAt > 8f && !Fixes1209.HoldMenu && !Tours.FinalBoard(this))
             {
                 hideoutAsked = true;
                 // Nothing happens if the results screens are still closing, so keep asking.
@@ -1604,6 +1605,15 @@ namespace HideoutSiege.Dev
                         readyShot = true;
                         ScreenCapture.CaptureScreenshot(Path.Combine(shots, $"menu_ready_{loops}.png"));
                         Logger.LogInfo("[test] The menu's ready: pictured it.");
+                        return;
+                    }
+                    // SIEGE_FIXES watches a report on the menu, then has the next siege launched with it still up.
+                    if (Fixes1209.HoldLaunch) return;
+                    // A report or a defeat on the menu has the screen: NEXT first, as a player has to.
+                    if (SiegeDefeatScreen.Showing && !Fixes1209.LaunchUnderReport)
+                    {
+                        Logger.LogInfo("[test] NEXT on the report on the menu.");
+                        SiegeDefeatScreen.Next();
                         return;
                     }
                     string normal = Environment.GetEnvironmentVariable("SIEGE_NORMAL");

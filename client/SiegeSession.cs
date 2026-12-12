@@ -24,6 +24,17 @@ namespace HideoutSiege
             try
             {
                 Plugin.Log.LogInfo("[siege] Raid started.");
+                // Who killed you, for the log: a player's report of a teammate turning on them couldn't be told from it.
+                var me = __instance.MainPlayer;
+                if (me != null)
+                    me.OnPlayerDead += (victim, killer, damage, part) =>
+                    {
+                        var by = killer as Player;
+                        string who = by == null ? "nobody the game named" : by.IsAI
+                            ? $"{by.Profile?.Nickname} ({by.Profile?.Info?.Settings?.Role}{(SiegeCompat.PitFollower(by) ? ", your PIT teammate" : "")}{(SiegeDirector.Instance != null && by.AIData?.BotOwner != null && SiegeDirector.Instance.IsAttacker(by.AIData.BotOwner) ? ", an attacker" : "")})"
+                            : $"{by.Profile?.Nickname} (a player)";
+                        Plugin.Log.LogInfo($"[siege] You were killed by {who}: {damage.DamageType}, {part}, from {(by != null ? Vector3.Distance(by.Position, victim.Position).ToString("F1") + " m" : "?")}.");
+                    };
                 SiegeBotCapPatch.Check();
                 SiegeHud.Black = 1f;
                 SiegeSounds.Hush(true);
@@ -136,6 +147,8 @@ namespace HideoutSiege
             MenuAlert.Refresh();
             SiegeRadio.RaidEnded();
             if (!SiegeLauncher.IsSiege(__instance.LocationId)) return;
+            // The director first: stopped before anything it'd touch is cleared, so nothing of it runs after.
+            SiegeDirector.End();
             SiegeCinematic.Active = false;
             SiegeGun.ReportUsed();
             SiegeExit.Reset();
@@ -152,7 +165,6 @@ namespace HideoutSiege
             SiegeSounds.Hush(false);
             SiegeSounds.Clear();
             SiegeLights.Clear();
-            SiegeDirector.End();
             SiegeMap.Clear();
             SiegeLauncher.Restore();
             HideoutCopy.Release();
@@ -368,8 +380,25 @@ namespace HideoutSiege
     /// <summary>The mod's conversation with its server half.</summary>
     internal static class SiegeBackend
     {
-        /// <summary>What the game says of itself with each question: its language, so the server answers in it.</summary>
-        internal static string Hello => JsonConvert.SerializeObject(new { Loc.Language });
+        /// <summary>
+        /// What the game says of itself with each question: its language, so the server answers in it, and how often you
+        /// want your hideout invaded (none for the server's own).
+        /// </summary>
+        internal static string Hello
+        {
+            get
+            {
+                var (min, max) = SiegeFrequencies.Hours();
+                return JsonConvert.SerializeObject(new { Loc.Language, MinHours = min, MaxHours = max });
+            }
+        }
+
+        /// <summary>The invasion frequency's been changed (F12): the server's told now, and the menu's countdown follows.</summary>
+        internal static void FrequencyChanged()
+        {
+            Fire(SiegeIds.RouteState, Hello);
+            MenuAlert.Refresh();
+        }
 
         internal static async Task<SiegeStatus> GetStatus()
         {
@@ -526,6 +555,8 @@ namespace HideoutSiege
 
         internal static void Update()
         {
+            // The siege's loading hushes the game: never left so at the menu, if that raid never got going.
+            if (SiegeSounds.Hushed && !SiegeLauncher.InSiege && OnMainMenu) SiegeSounds.Hush(false);
             // A Fika headless sits at its menu all day with nobody to see the alert, so it never asks.
             if (Application.isBatchMode || Time.realtimeSinceStartup < nextPoll || !AtMenu()) return;
             // Not often: the server's said when the next one's due, and it's asked again the moment that comes (and after
@@ -964,7 +995,9 @@ namespace HideoutSiege
                 SiegeUiShield.Cover("endless", endless);
                 SiegeUiShield.Cover("board", board);
                 // Practice and endless: which hideout first (your own, or the shared one), in a panel under the card, then START.
-                if (GUI.Button(board, GUIContent.none, GUIStyle.none)) { SiegeThreatBoard.Open = true; picking = null; }
+                // Asked again as it opens: polled every few minutes, it showed the last siege only after a trip into the shared
+                // hideout and back (a player's report).
+                if (GUI.Button(board, GUIContent.none, GUIStyle.none)) { SiegeThreatBoard.Open = true; picking = null; nextPoll = 0f; }
                 else if (GUI.Button(practice, GUIContent.none, GUIStyle.none)) Pick(SiegeLauncher.Practice, inShared);
                 else if (GUI.Button(endless, GUIContent.none, GUIStyle.none)) Pick(SiegeLauncher.Endless, inShared);
             }

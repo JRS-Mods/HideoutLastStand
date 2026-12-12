@@ -226,7 +226,7 @@ namespace HideoutSiege
                     SiegePush.NotShutOut();
                 }
                 SiegeState.Set("defencesLost", (++defencesLost).ToString());
-                Broke("defence", kind, at);
+                Broke("defence", kind, at, SiegeDecor.IdOf(wall));
                 Plugin.Log.LogInfo($"[siege] Your {kind} at {at:F1} has been shot through.");
             }
             else

@@ -27,6 +27,10 @@ namespace HideoutSiege
             return Flat(to - from).sqrMagnitude <= 1f || !Blocked(from + Vector3.up * .45f, to + Vector3.up * .45f);
         }
 
+        // An open door's leaf isn't a wall: it stands out into the room it opens into, and a teammate walking round it to
+        // the doorway (or one who'd just opened it toward himself) was refused every step across its line, over and over: he
+        // rubber-banded on the spot and stood at the door (a player's report: 129 refusals in one prep). Walls and shut doors
+        // still count.
         private static bool Blocked(Vector3 a, Vector3 b)
         {
             Vector3 line = b - a;
@@ -34,9 +38,18 @@ namespace HideoutSiege
             if (length < .01f) return false;
             int n = Physics.RaycastNonAlloc(a, line / length, hits, length, EFTHardSettings.Instance.MOVEMENT_MASK, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < n; i++)
-                if (hits[i].collider != null && hits[i].collider.GetComponentInParent<Player>() == null) return true;
+            {
+                var c = hits[i].collider;
+                if (c == null || c.GetComponentInParent<Player>() != null) continue;
+                var door = c.GetComponentInParent<EFT.Interactive.Door>();
+                if (door != null && door.DoorState == EFT.Interactive.EDoorState.Open) continue;
+                lastHit = c.name;
+                return true;
+            }
             return false;
         }
+
+        private static string lastHit;
 
         /// <summary>The nearest walked floor within reach with nothing solid between it and here, ring by ring outward.</summary>
         internal static bool FloorThisSide(Vector3 from, float reach, out Vector3 floor)
@@ -111,7 +124,7 @@ namespace HideoutSiege
             stopped++;
             if (Time.time < nextNote) return;
             nextNote = Time.time + 10f;
-            Plugin.Log.LogInfo($"[siege] Kept a {bot?.Profile?.Info?.Settings?.Role} from going through a wall: {from:F1} to {to:F1} ({by}; {stopped} so far).");
+            Plugin.Log.LogInfo($"[siege] Kept a {bot?.Profile?.Info?.Settings?.Role} from going through a wall: {from:F1} to {to:F1} ({by}, {lastHit} in the way; {stopped} so far).");
         }
 
         internal static void Reset()

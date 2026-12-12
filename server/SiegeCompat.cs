@@ -21,6 +21,7 @@ public sealed class SiegeCompat(ISptLogger<SiegeCompat> logger) : IOnLoad
 
     public Task OnLoadAsync(CancellationToken cancellationToken)
     {
+        log = logger;
         var harmony = new Harmony("jrs.hideoutsiege.server.compat");
         // The siege has no loot of its own (its multipliers are 0 anyway), so the game's loot generation is skipped for it
         // outright, and with it every loot mod hooked in there: LotsofLoot threw "the given key 'suburbs' was not present".
@@ -40,6 +41,10 @@ public sealed class SiegeCompat(ISptLogger<SiegeCompat> logger) : IOnLoad
             try { harmony.Patch(rewrite, postfix: new HarmonyMethod(typeof(SiegeCompat), nameof(VagabondLocations))); logger.Info("Hideout Last Stand: Vagabond found: the siege is kept out of its travels."); }
             catch (Exception e) { logger.Warning("Hideout Last Stand: couldn't keep the siege open with Vagabond: " + e.Message); }
         }
+        // PIT Fireteams: how each teammate came out of the raid (killed: his kit's lost, his health set back; alive: what he
+        // used kept off him). A practice risks nothing, theirs included, so none of it's kept from one: teammates killed in a
+        // practice came to the next siege with no gun (a player's report).
+        Patch(harmony, "PIT Fireteams' teammates' raid outcomes", AccessTools.TypeByName("pitTeam.Server.Services.FriendlyTeammateService"), "PersistDeathEscapeOutcomes", nameof(PitOutcomes));
         // Fika + PIT Fireteams: PIT's recruits come in as friend requests, which Fika's own list doesn't hold. Accepting or
         // declining one, Fika looked it up with Single() and threw "Sequence contains no matching element", and the throw
         // stopped the request before PIT's handler (which runs after it) got it: so they could be neither accepted nor
@@ -72,6 +77,18 @@ public sealed class SiegeCompat(ISptLogger<SiegeCompat> logger) : IOnLoad
             harmony.Patch(target, prefix: new HarmonyMethod(typeof(SiegeCompat), prefix) { priority = priority });
         }
         catch (Exception e) { logger.Warning($"Hideout Last Stand: couldn't handle {what} in the siege: {e.Message}"); }
+    }
+
+    private static ISptLogger<SiegeCompat>? log;
+
+    private static bool PitOutcomes(SPTarkov.Server.Core.Models.Common.MongoId sessionId, MethodBase __originalMethod, ref object? __result)
+    {
+        string session = sessionId.ToString();
+        if (!SiegeStolen.InSiegeRaid(session) || !SiegePlayModes.Spares(session)) return true;
+        try { __result = Activator.CreateInstance(((MethodInfo)__originalMethod).ReturnType); }
+        catch (Exception) { return true; }
+        log?.Info($"[siege] A practice: {session}'s PIT Fireteams teammates come out of it as they went in.");
+        return false;
     }
 
     private static bool IsSiege(string? location) => string.Equals(location, SiegeIds.LocationId, StringComparison.OrdinalIgnoreCase);

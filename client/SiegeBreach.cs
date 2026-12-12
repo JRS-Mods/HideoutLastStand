@@ -836,6 +836,8 @@ namespace HideoutSiege
             {
                 var shut = SiegeShutters.DoorActions(interactive, owner);
                 if (shut != null) __result = shut;
+                // In the hideout: the repair of what was blown in its doorway, as well.
+                else SiegeDoorUpgrades.AtDoorway(interactive, __result);
             }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] A shutter's door prompt: " + e.Message); }
         }

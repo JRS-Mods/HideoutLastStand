@@ -31,7 +31,119 @@ namespace HideoutSiege
         // Placed, but with nothing to put there: a sentry you haven't bought.
         private static readonly List<string> unowned = new List<string>();
 
-        internal static void ClearUnbuilt() { unbuilt.Clear(); unowned.Clear(); }
+        // Placed, but blown up in an earlier siege and not rebuilt; and placed, but over the defence points (how many there are).
+        private static readonly List<string> notRebuilt = new List<string>();
+        private static readonly List<string> overBudget = new List<string>();
+        private static int overPoints;
+
+        internal static void ClearUnbuilt() { unbuilt.Clear(); unowned.Clear(); notRebuilt.Clear(); overBudget.Clear(); overPoints = 0; }
+
+        private static void Note(List<string> list, string what)
+        {
+            if (!list.Contains(what)) list.Add(what);
+        }
+
+        // What the damage calls one of this kind once it's blown (SiegeDecor.Kind's name), or null for a kind never blown.
+        private static string BlownAs(string key)
+        {
+            switch (key)
+            {
+                case SiegeSandbags.DecorKey: return "sandbags";
+                case SiegeSteel.DecorKey: return "steel barricade";
+                case SiegeShield.DecorKey: return "blast shield";
+                case SiegeShutters.DecorKey: return "security shutter";
+                default: return null;
+            }
+        }
+
+        /// <summary>
+        /// Whether this placed defence was blown up in an earlier siege and hasn't been rebuilt. By Hideout Interiors' id for
+        /// it where the siege kept that (moved since, it's still the one that was blown); otherwise where it stands, and only
+        /// one of the kind that was blown there (a sentry or camera beside blown sandbags was never blown itself).
+        /// </summary>
+        internal static bool IsBlown(Transform t, string key, List<SiegeDamagePart> damage)
+        {
+            string blownAs = BlownAs(key);
+            if (t == null || blownAs == null || damage == null || damage.Count == 0) return false;
+            string id = IdOf(t);
+            foreach (var d in damage)
+            {
+                if (d.Kind != "defence") continue;
+                if (!string.IsNullOrEmpty(d.Key)) { if (d.Key == id) return true; continue; }
+                if ((string.IsNullOrEmpty(d.Name) || d.Name == blownAs) && (d.At - t.position).sqrMagnitude < .6f * .6f) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Whether a fitted shutter standing here was blown in an earlier siege and hasn't been rebuilt.</summary>
+        internal static bool ShutterBlown(Vector3 at, List<SiegeDamagePart> damage) =>
+            damage != null && damage.Any(d => d.Kind == "defence" && string.IsNullOrEmpty(d.Key) && d.Name == BlownAs(SiegeShutters.DecorKey) && (d.At - at).sqrMagnitude < .6f * .6f);
+
+        /// <summary>The note at a siege's start: a fitted shutter that isn't there.</summary>
+        internal static void ShutterNotRebuilt() => Note(notRebuilt, NameOf(SiegeShutters.DecorKey));
+
+        // In the hideout, what's hidden for being blown: shown again once it's repaired, and while decor mode's open (so it
+        // can be moved or taken away; moved, it's still the one that was blown).
+        private static readonly HashSet<Transform> hiddenBlown = new HashSet<Transform>();
+        private static readonly string[] Blowable = { SiegeSandbags.DecorKey, SiegeSteel.DecorKey, SiegeShield.DecorKey };
+        private static bool hiddenInDecor;
+
+        /// <summary>
+        /// In the hideout: what a siege blew up and nobody's rebuilt isn't there, as in a siege. Only its rubble and its repair
+        /// are. Every couple of seconds (Hideout Interiors may put a piece in again), and at once as decor mode opens or shuts.
+        /// </summary>
+        internal static void HideBlown(List<SiegeDamagePart> damage)
+        {
+            bool decor = DecorOn;
+            var now = new HashSet<Transform>();
+            if (!decor && damage != null && damage.Count > 0)
+                foreach (string key in Blowable)
+                    foreach (var t in Raw(key))
+                        if (IsBlown(t, key, damage)) now.Add(t);
+            int back = 0, gone = 0;
+            foreach (var t in hiddenBlown)
+                if (t != null && !now.Contains(t) && !t.gameObject.activeSelf) { t.gameObject.SetActive(true); back++; }
+            foreach (var t in now)
+                if (t.gameObject.activeSelf) { t.gameObject.SetActive(false); gone++; }
+            hiddenBlown.Clear();
+            hiddenBlown.UnionWith(now);
+            if (gone > 0) Plugin.Log.LogInfo($"[siege] {gone} of your defences blown in a siege and not rebuilt aren't in the hideout until they are.");
+            if (back > 0) Plugin.Log.LogInfo($"[siege] {back} blown defences {(decor ? "shown while decor mode's open" : "rebuilt: back in the hideout")}.");
+            hiddenInDecor = decor;
+        }
+
+        /// <summary>Decor mode's opened or shut since the blown ones were last hidden or shown.</summary>
+        internal static bool DecorChanged => (hiddenBlown.Count > 0 || hiddenInDecor) && DecorOn != hiddenInDecor;
+
+        // Its name in the decor panel, for the line on screen.
+        private static string NameOf(string key)
+        {
+            switch (key)
+            {
+                case SiegeSandbags.DecorKey: return Loc.T("decor.sandbags");
+                case SiegeSteel.DecorKey: return Loc.T("decor.steel");
+                case SiegeBarbedWire.DecorKey: return Loc.T("decor.wire");
+                case SiegeShield.DecorKey: return Loc.T("decor.shield");
+                case SiegeCctv.DecorKey: return Loc.T("decor.camera");
+                case SiegeCctv.WallKey: return Loc.T("decor.wallCamera");
+                case SiegeShutters.DecorKey: return Loc.T("decor.shutter");
+                case SiegeGun.DecorKey: return Loc.T("decor.sentry");
+                default: return key;
+            }
+        }
+
+        // The defence points kept for the sentries placed: as many as the points pay for. Worked out from what every game's
+        // copy of the hideout has (not what this player owns), so the host's and the others' games agree on what stands.
+        private static int reserve = -1;
+
+        private static int SentriesReserve(int points)
+        {
+            if (reserve >= 0) return reserve;
+            int cost = Cost(SiegeGun.DecorKey), placed = Raw(SiegeGun.DecorKey).Count;
+            reserve = Math.Min(placed, points / cost) * cost;
+            if (reserve > 0) Plugin.Log.LogInfo($"[siege] {reserve} of your {points} defence points kept for your {placed} sentries.");
+            return reserve;
+        }
 
         internal static void NotOwned(string what, int count)
         {
@@ -47,7 +159,10 @@ namespace HideoutSiege
         {
             string built = unbuilt.Count == 0 ? null : Loc.T("decor.unbuilt", string.Join(", ", unbuilt));
             string owned = unowned.Count == 0 ? null : Loc.T("decor.unowned", string.Join(", ", unowned));
-            return built == null ? owned : owned == null ? built : built + "  ·  " + owned;
+            string rebuilt = notRebuilt.Count == 0 ? null : Loc.T("decor.notRebuilt", string.Join(", ", notRebuilt));
+            string points = overBudget.Count == 0 ? null : Loc.T("decor.overPoints", string.Join(", ", overBudget), overPoints);
+            var lines = new[] { built, owned, rebuilt, points }.Where(l => l != null).ToList();
+            return lines.Count == 0 ? null : string.Join("  ·  ", lines);
         }
 
         /// <summary>Into the Defences tab, at most <paramref name="limit"/> in a hideout. False if Hideout Interiors isn't there.</summary>
@@ -131,28 +246,36 @@ namespace HideoutSiege
             try { all = (Api()?.GetMethod("DecorOf")?.Invoke(null, new object[] { key }) as List<Transform>)?.Where(t => t != null).ToList() ?? new List<Transform>(); }
             catch (Exception) { return new List<Transform>(); }
             // Blown up in an earlier siege and not rebuilt: it isn't there.
-            var broken = HideoutCopy.Damage().Where(d => d.Kind == "defence").Select(d => d.At).ToList();
-            foreach (var t in all.Where(t => broken.Any(b => (b - t.position).sqrMagnitude < .6f * .6f)).ToList())
+            var damage = HideoutCopy.Damage();
+            foreach (var t in all.Where(t => IsBlown(t, key, damage)).ToList())
             {
                 t.gameObject.SetActive(false);
                 all.Remove(t);
+                Note(notRebuilt, NameOf(key));
                 Plugin.Log.LogInfo($"[siege] Your {key} at {t.position:F1} was blown up and hasn't been rebuilt: it isn't there.");
             }
             // Ones with nothing to use (no case for them) sit out before anything's counted.
             if (eligible != null)
                 foreach (var t in all.Where(t => !eligible(t)).ToList()) { t.gameObject.SetActive(false); all.Remove(t); }
-            // Defence points: each piece costs some, and what's over sits out.
+            // Defence points: each piece costs some, and what's over sits out. The sentries are put in last but are paid for
+            // first: what you've placed of everything else leaves them their points, or sandbags put in ahead of them would
+            // take the points and the sentries you bought would be what sat out.
             int points = HideoutCopy.Points;
             if (points > 0)
             {
-                int cost = Cost(key);
+                int cost = Cost(key), budget = key == SiegeGun.DecorKey ? points : points - SentriesReserve(points);
                 var kept = new List<Transform>();
                 foreach (var t in all)
                 {
-                    if (spent + cost <= points && kept.Count < limit) { kept.Add(t); spent += cost; }
+                    if (spent + cost <= budget && kept.Count < limit) { kept.Add(t); spent += cost; }
                     else t.gameObject.SetActive(false);
                 }
-                if (kept.Count < all.Count) Plugin.Log.LogInfo($"[siege] {all.Count - kept.Count} of your {key} are over your {points} defence points: they sit this one out.");
+                if (kept.Count < all.Count)
+                {
+                    overPoints = points;
+                    Note(overBudget, NameOf(key));
+                    Plugin.Log.LogInfo($"[siege] {all.Count - kept.Count} of your {key} are over your {points} defence points ({budget} for them): they sit this one out.");
+                }
                 return kept;
             }
             if (all.Count <= limit) return all;
@@ -221,6 +344,7 @@ namespace HideoutSiege
         {
             blockers.Clear();
             spent = 0;
+            reserve = -1;
         }
 
         /// <summary>The ones still standing.</summary>
@@ -278,7 +402,7 @@ namespace HideoutSiege
             // Whatever was stacked on it comes down with it, not left hanging in the air.
             var above = Standing().Where(o => o != b && Flat(o.position - b.position).magnitude < .9f && o.position.y > b.position.y + .3f && o.position.y < b.position.y + 2.5f).ToList();
             b.gameObject.SetActive(false);
-            SiegeRebuild.Blown(b, IsSteel(b));
+            SiegeRebuild.Blown(b, KindKey(b));
             foreach (var o in above) Blow(o);
             Physics.SyncTransforms();
         }

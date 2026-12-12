@@ -98,6 +98,9 @@ public sealed class SiegeStolen(ICloner cloner, ItemHelper itemHelper, SPTarkov.
         else inSiege.TryRemove(session, out _);
     }
 
+    /// <summary>Whether this player's raid now (begun, not yet ended) is a siege.</summary>
+    public static bool InSiegeRaid(string session) => inSiege.ContainsKey(session);
+
     private static void RaidOver(MongoId sessionId)
     {
         inSiege.TryRemove(sessionId.ToString(), out _);

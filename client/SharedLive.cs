@@ -299,12 +299,17 @@ namespace HideoutSiege
             var own = profile?.Hideout?.Areas;
             if (areasWas == null)
             {
-                // The first time since the hideout loaded: what's been loaded is what it's compared with.
+                // The first time since the hideout loaded: what's been loaded is what it's compared with. A station's slots as
+                // they really are in it, not as the record says: going from your own hideout into the shared one, the record was
+                // the shared one's while the generator still held your own hideout's fuel (none), so the shared hideout's 200
+                // fuel looked already there and was never put in (a player's report: 0 fuel, the generator off).
                 foreach (var d in rep.AreaDatas)
                 {
                     int type = (int)d.Template.Type;
                     var a = local.FirstOrDefault(x => x.Type == type);
-                    was[type] = new AreaWas { Level = d.CurrentLevel, Constructing = Going(d), Active = d.IsActive, CompleteTime = a?.CompleteTime ?? 0, Slots = SlotIds(a) };
+                    string inIt = null;
+                    try { inIt = LocalSlots(rep, d); } catch (Exception) { }
+                    was[type] = new AreaWas { Level = d.CurrentLevel, Constructing = Going(d), Active = d.IsActive, CompleteTime = a?.CompleteTime ?? 0, Slots = inIt ?? SlotIds(a) };
                 }
             }
             foreach (var a in info.Areas ?? Array.Empty<AreaInfo>())

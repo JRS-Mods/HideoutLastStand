@@ -755,11 +755,23 @@ namespace HideoutSiege
             }
             // The doors now and then: a room built while you're here brings its own.
             if (started && root != null && Time.unscaledTime >= nextDoors) FindDoors();
-            if (started && root != null && Time.unscaledTime >= nextRoll && rolling == null) { nextRoll = Time.unscaledTime + RollEvery; rolling = Task.Run(() => RequestHandler.GetJson("/singleplayer/pitfireteam/teammates")); }
+            if (started && !mustering && Time.unscaledTime >= nextRoll && rolling == null) { nextRoll = Time.unscaledTime + RollEvery; rolling = Task.Run(() => RequestHandler.GetJson("/singleplayer/pitfireteam/teammates")); }
             if (rolling != null && rolling.IsCompleted) { var got = rolling; rolling = null; Dismiss(got); }
             if (started || Time.unscaledTime < startAt) return;
             started = true;
-            Plugin.Instance.StartCoroutine(Muster());
+            Plugin.Instance.StartCoroutine(Mustering());
+        }
+
+        // Whether a muster's under way, and the teammates the last one was given (or the roll last saw): one hired since
+        // (PIT's recruiting is in the hideout too) has them all mustered again.
+        private static bool mustering, listed;
+        private static HashSet<string> asked = new HashSet<string>();
+
+        private static IEnumerator Mustering()
+        {
+            mustering = true;
+            try { yield return Muster(); }
+            finally { mustering = false; }
         }
 
         // PIT's list asked for again now and then (off the main thread): anyone removed from the squad since you came in is
@@ -770,10 +782,22 @@ namespace HideoutSiege
 
         private static void Dismiss(Task<string> got)
         {
-            if (got.IsFaulted || root == null) return;
+            if (got.IsFaulted) return;
             HashSet<string> still;
             try { still = new HashSet<string>(Teammates(got.Result).Select(t => t.Aid)); }
             catch (Exception) { return; }
+            // Someone hired while you're here: everyone mustered again (they weren't till you'd left the hideout and come back,
+            // or not at all in the shared hideout: a player's report).
+            // (Only once a muster's had the list this visit: without a Barracks there's none, and everyone looked newly hired.)
+            if (listed && still.Any(a => !asked.Contains(a)))
+            {
+                Plugin.Log.LogInfo($"[crew] {still.Count(a => !asked.Contains(a))} teammates hired since you came in: they come to the Barracks.");
+                asked = still;
+                if (!mustering) Plugin.Instance.StartCoroutine(Mustering());
+                return;
+            }
+            asked = still;
+            if (root == null) return;
             foreach (var m in mates.ToList())
             {
                 if (m == null || string.IsNullOrEmpty(m.Aid) || still.Contains(m.Aid)) continue;
@@ -848,6 +872,7 @@ namespace HideoutSiege
         private static IEnumerator Muster()
         {
             int mine = ++musters;
+            listed = false;
             if (root != null) Object.Destroy(root);
             mates.Clear();
             passable.Clear();
@@ -864,6 +889,8 @@ namespace HideoutSiege
             if (mine != musters) yield break;
             try { list = Teammates(asking.Result); }
             catch (Exception e) { Plugin.Log.LogInfo("[crew] No PIT Fireteams teammates to put in the Barracks: " + (e.GetBaseException().Message)); yield break; }
+            asked = new HashSet<string>(list.Select(t => t.Aid));
+            listed = true;
             if (list.Count == 0) yield break;
             bunks.Clear();
             foreach (var (at, facing) in spots) bunks.Add((at, at + facing * 2f));

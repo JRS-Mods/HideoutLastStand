@@ -236,7 +236,9 @@ namespace HideoutSiege
         internal static void Draw()
         {
             if (Event.current.type != EventType.Repaint) return;
-            if (SiegeState.Phase == SiegePhase.None && Black <= 0f && !SecurityCam) return;
+            // The siege's wave and countdown only in a siege: a phase left behind outside one never shows at home.
+            var phase = SiegeLauncher.InSiege ? SiegeState.Phase : SiegePhase.None;
+            if (phase == SiegePhase.None && Black <= 0f && !SecurityCam) return;
             Prepare();
             float w = Screen.width, h = Screen.height, unit = h / 1080f;
             float left = SiegeState.CountdownUntil - Time.time;
@@ -244,7 +246,7 @@ namespace HideoutSiege
             if (SecurityCam) DrawCamera(w, h, unit);
             if (Black > 0f) SiegeUi.Fill(new Rect(0, 0, w, h), new Color(0, 0, 0, Black));
 
-            switch (SiegeState.Phase)
+            switch (phase)
             {
                 case SiegePhase.Prep:
                     bool close = left <= 10f;
@@ -267,7 +269,7 @@ namespace HideoutSiege
                     break;
             }
 
-            if (SiegeState.Phase != SiegePhase.None && SiegeState.Phase != SiegePhase.Cinematic)
+            if (phase != SiegePhase.None && phase != SiegePhase.Cinematic)
             {
                 SiegeMarkers.Draw(w, h, unit);
                 SiegeMarkers.Carrier(w, h, unit);

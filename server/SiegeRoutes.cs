@@ -20,6 +20,9 @@ public sealed class SiegeConfig
     public double MinHoursBetween { get; set; } = 3;
     public double MaxHoursBetween { get; set; } = 8;
     public double HoursAfterDefeat { get; set; } = 2;
+    // Whether each player can choose how often their own hideout's invaded (F12, "Invasion frequency"). The shared
+    // hideout always goes by the settings above.
+    public bool PlayersSetFrequency { get; set; } = true;
     public bool InvadedOnFirstRun { get; set; } = true;
     // Each player's stash box in the siege: how much they can put away for afterwards.
     public int StashBoxColumns { get; set; } = 10;
@@ -67,6 +70,9 @@ public sealed class SiegeProfileState
     public Dictionary<string, string> Sentries { get; set; } = [];
     // How many of Surveillance's levels Mechanic has written to this player about (the first comes with a radio).
     public int SurveillanceTold { get; set; }
+    // The hours between invasions this player chose (F12): none, and it's the server's.
+    public double? MinHours { get; set; }
+    public double? MaxHours { get; set; }
 }
 
 public sealed class SiegeTaken
@@ -132,6 +138,9 @@ public record SiegeHelloData : IRequestData
 {
     // The language the asking game is in: what the server says to that player from then on is in it.
     public string? Language { get; init; }
+    // The hours between invasions of their own hideout they've chosen (F12); none to go by the server's.
+    public double? MinHours { get; init; }
+    public double? MaxHours { get; init; }
 }
 
 public record SiegeJoinData : IRequestData
@@ -222,7 +231,7 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
         if (!states.TryGetValue(id, out var state))
         {
             // The shared hideout is never invaded the moment it's first looked at.
-            state = new SiegeProfileState { NextInvasion = Config.InvadedOnFirstRun && id != SharedHideout.Id ? 0 : Now + NextGap() };
+            state = new SiegeProfileState { NextInvasion = Config.InvadedOnFirstRun && id != SharedHideout.Id ? 0 : Now + NextGap(null) };
             states[id] = state;
             Save();
         }
@@ -241,8 +250,10 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
         catch (Exception e) { logger.Warning("Hideout Last Stand: couldn't save state.json: " + e.Message); }
     }
 
-    private (double Min, double Max) Hours()
+    // The hours between this hideout's invasions: what its player chose, if they have and the server lets them, else the server's.
+    private (double Min, double Max) Hours(SiegeProfileState? s)
     {
+        if (s is { MinHours: double min, MaxHours: double max } && Config.PlayersSetFrequency) return (min, max);
         switch (Config.Frequency?.Trim().ToLowerInvariant())
         {
             case "casual": return (6, 12);
@@ -326,10 +337,39 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
         while (s.History.Count > 30) s.History.RemoveAt(0);
     }
 
-    private long NextGap()
+    private long NextGap(SiegeProfileState? s)
     {
-        var (min, max) = Hours();
-        return (long)(random.GetDouble(min, max) * 3600);
+        var (min, max) = Hours(s);
+        return (long)(max > min ? random.GetDouble(min, max) * 3600 : min * 3600);
+    }
+
+    /// <summary>
+    /// How often this player wants their own hideout invaded (F12), as their game says with each question: null for the
+    /// server's. A change counts at once: an invasion due later than the new longest gap is brought forward into it.
+    /// </summary>
+    public void ChooseFrequency(string id, double? minHours, double? maxHours)
+    {
+        if (id == SharedHideout.Id) return;
+        lock (gate)
+        {
+            double? min = null, max = null;
+            if (minHours is double a && maxHours is double b && Config.PlayersSetFrequency)
+            {
+                min = Math.Clamp(Math.Min(a, b), 0.25, 168);
+                max = Math.Clamp(Math.Max(a, b), min.Value, 168);
+            }
+            var s = Get(id);
+            if (s.MinHours == min && s.MaxHours == max) return;
+            s.MinHours = min;
+            s.MaxHours = max;
+            var (_, longest) = Hours(s);
+            bool sooner = s.NextInvasion > Now + (long)(longest * 3600);
+            if (sooner) s.NextInvasion = Now + NextGap(s);
+            Save();
+            logger.Info(min is null
+                ? $"Hideout Last Stand: {id} goes by the server's invasion frequency."
+                : $"Hideout Last Stand: {id} chose {min:0.##} to {max:0.##} hours between invasions{(sooner ? $"; the next is now in {(s.NextInvasion - Now) / 3600.0:0.#} h" : "")}.");
+        }
     }
 
     /// <summary>
@@ -428,7 +468,7 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
             report.When = Now;
             s.LastDefeat = report;
             s.Losses++;
-            s.NextInvasion = Now + NextGap();
+            s.NextInvasion = Now + NextGap(s);
             s.NextSeed = NewSeed();
             Record(s, new SiegeRecord { Result = report.Kind, Tier = s.LastTier });
             Save();
@@ -456,7 +496,7 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
             if (result.Victory)
             {
                 s.Wins++;
-                s.NextInvasion = Now + NextGap();
+                s.NextInvasion = Now + NextGap(s);
             }
             else
             {
@@ -669,6 +709,8 @@ public sealed class SiegeRouter(JsonUtil json, SiegeStore store, SiegeRackGear g
     {
         string me = session.ToString();
         SiegeLang.Said(me, data.Language);
+        // A headless that hosts sieges has no hideout of its own to be invaded.
+        if (!SiegeOwners.IsHeadless(me)) store.ChooseFrequency(me, data.MinHours, data.MaxHours);
         // Inside the shared hideout, it's that one's invasions you see; with it, the other hideout's next invasion (your own
         // inside it, the shared one's outside), so the menu shows both without going into either.
         bool inside = SharedHideout.IsInside(me);

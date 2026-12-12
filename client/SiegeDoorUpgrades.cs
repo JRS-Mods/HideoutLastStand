@@ -79,7 +79,7 @@ namespace HideoutSiege
 
         private static Reply reply = new Reply();
         private static readonly List<GameObject> zones = new List<GameObject>();
-        private static float nextLook, refetchAt;
+        private static float nextLook, refetchAt, nextSettle;
 
         private static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
@@ -111,14 +111,42 @@ namespace HideoutSiege
             harmony.Patch(actions, prefix: new HarmonyMethod(typeof(SiegeDoorUpgrades), nameof(Actions)));
         }
 
+        /// <summary>What's broken, as the server last said.</summary>
+        internal static List<SiegeDamagePart> Damage => reply.Damage;
+
+        // What was blown and isn't rebuilt isn't in the hideout (SiegeDecor.HideBlown, SiegeShutters.HideBlown).
+        private static void HideBlown()
+        {
+            try
+            {
+                SiegeDecor.HideBlown(reply.Damage);
+                SiegeShutters.HideBlown(reply.Damage);
+            }
+            catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't take the blown defences out of the hideout: " + e.Message); }
+        }
+
         // Every couple of seconds while you're in the hideout: the prompts are put in once a visit.
         internal static void Update()
         {
+            // Decor mode opened or shut: what's hidden for being blown is shown for it (or hidden again) at once.
+            if (zones.Count > 0 && Time.unscaledTime < nextLook && SiegeDecor.DecorChanged) nextLook = 0f;
             if (Time.unscaledTime < nextLook) return;
             nextLook = Time.unscaledTime + 2f;
+            // A repair that's finished while you're here: asked again, so the server settles it and what it mended goes (its
+            // rubble, and its repair, which was offered again for its cost as if nothing had been done) without leaving the hideout.
+            if (refetchAt <= 0f && Time.unscaledTime >= nextSettle && zones.Count > 0
+                && reply.Upgrades.Any(u => u.Repairs != null && u.State == "building" && u.CompleteAt > 0 && u.CompleteAt <= Now))
+            {
+                refetchAt = Time.unscaledTime;
+                nextSettle = Time.unscaledTime + 10f;
+            }
             if (refetchAt > 0f && Time.unscaledTime >= refetchAt) { refetchAt = 0f; Fetch(); SiegeScars.Show(reply.Damage); }
+            // Some had no floor under them yet (the hideout's still loading its colliders as you come in): again, until they do.
+            else if (SiegeScars.Missing) SiegeScars.Show(reply.Damage, true);
             zones.RemoveAll(z => z == null);
-            if (zones.Count > 0 || !Singleton<GameWorld>.Instantiated || !(Singleton<GameWorld>.Instance is HideoutGameWorld) || !Singleton<HideoutRepresentation>.Instantiated) return;
+            bool hideout = Singleton<GameWorld>.Instantiated && Singleton<GameWorld>.Instance is HideoutGameWorld && Singleton<HideoutRepresentation>.Instantiated;
+            if (zones.Count > 0 && hideout) HideBlown();
+            if (zones.Count > 0 || !hideout) return;
             var style = GameObject.Find("STYLE");
             if (style == null) return;
             Fetch();
@@ -132,6 +160,7 @@ namespace HideoutSiege
                 Zone("security", style.scene, new Vector3(centre.x, security.transform.position.y + 1.6f, centre.z), security.transform.rotation, new Vector3(.5f, .5f, .5f));
             }
             SiegeScars.Show(reply.Damage);
+            HideBlown();
             Plugin.Log.LogInfo($"[siege] The siege's builds are in the hideout: {reply.Upgrades.Count(u => Current(u, out _) == "built")} of {reply.Upgrades.Count} built, {reply.Damage.Count} things to repair, {reply.Points} defence points.");
         }
 
@@ -152,7 +181,7 @@ namespace HideoutSiege
         private static bool Actions(GamePlayerOwner owner, IInteractive interactive, ref AvailableInteractionState __result)
         {
             if (!(interactive is SiegeDoorInteractive here)) return true;
-            try { __result = here.Place == "door" ? AtDoor() : AtSecurity(here.Place); }
+            try { __result = here.Place == "door" ? AtDoor() : here.Place.StartsWith(RepairPlace) ? AtRepair(here.Place.Substring(RepairPlace.Length)) : AtSecurity(here.Place); }
             catch (Exception e)
             {
                 Plugin.Log.LogError("[siege] The siege's build prompt failed: " + e);
@@ -173,6 +202,46 @@ namespace HideoutSiege
             else Offer(state, next, state.Actions.Count == 0);
             state.InitSelected();
             return state;
+        }
+
+        // Where a siege broke something ("repair:" and the damage's kind): its repair, right there, as at the Security station.
+        internal const string RepairPlace = "repair:";
+
+        private static AvailableInteractionState AtRepair(string kinds)
+        {
+            var state = new AvailableInteractionState();
+            bool any = false, first = true;
+            foreach (string kind in kinds.Split('+'))
+            {
+                var fix = reply.Upgrades.FirstOrDefault(u => u.Repairs == kind);
+                if (fix == null || !reply.Damage.Any(d => d.Kind == kind)) continue;
+                any = true;
+                Offer(state, fix, first);
+                first = false;
+            }
+            if (!any) Info(state, Loc.T(reply.Upgrades.Any(u => u.Place == "repair") ? "build.repaired" : "build.unlocksNoServer"));
+            state.InitSelected();
+            return state;
+        }
+
+        /// <summary>
+        /// In the hideout, a door in a doorway where something was blown (the shutter fitted to it): its prompt offers the
+        /// repair too, under the door's own. The rubble's spot is against the door, and the door's own reach covers it from the
+        /// door's side, so looking down at the rubble there gave only the door's prompt.
+        /// </summary>
+        internal static void AtDoorway(IInteractive interactive, AvailableInteractionState state)
+        {
+            if (state?.Actions == null || SiegeLauncher.InSiege || SiegeScars.Zones.Count == 0 || !(interactive is Component door) || door == null) return;
+            if (!(interactive is Door) && door.GetType().Name.IndexOf("Door", StringComparison.OrdinalIgnoreCase) < 0) return;
+            Vector3 at = door.transform.position;
+            var near = SiegeScars.Zones.Where(z => z != null && Mathf.Abs(z.transform.position.y - at.y) < 2f)
+                .Select(z => (Zone: z, Far: new Vector2(z.transform.position.x - at.x, z.transform.position.z - at.z).magnitude))
+                .Where(z => z.Far < 1.6f).OrderBy(z => z.Far).Select(z => z.Zone).FirstOrDefault();
+            if (near == null) return;
+            var kinds = near.Place.Substring(RepairPlace.Length).Split('+');
+            if (!reply.Damage.Any(d => kinds.Contains(d.Kind))) return;
+            foreach (var action in AtRepair(string.Join("+", kinds)).Actions)
+                if (!state.Actions.Any(a => a.Name == action.Name)) state.Actions.Add(action);
         }
 
         // The repairs first (at the Security station), then each unlock built here: what's built, what's being built, and
@@ -287,9 +356,21 @@ namespace HideoutSiege
     internal static class SiegeScars
     {
         private static GameObject root;
+        // Parts with no floor found under them the last time, and how many times that's been tried this visit.
+        private static int missing, tries;
+        private const int Tries = 15;
 
-        internal static void Show(List<SiegeDamagePart> damage)
+        /// <summary>Some weren't put down (no floor under them yet) and it's still worth trying again.</summary>
+        internal static bool Missing => missing > 0 && tries < Tries && root != null;
+
+        /// <summary>The repair spots at the rubble, as last put down (a door beside one offers its repair too).</summary>
+        internal static readonly List<SiegeDoorInteractive> Zones = new List<SiegeDoorInteractive>();
+
+        internal static void Show(List<SiegeDamagePart> damage, bool again = false)
         {
+            tries = again ? tries + 1 : 0;
+            missing = 0;
+            Zones.Clear();
             if (root != null) Object.Destroy(root);
             root = null;
             if (damage == null || damage.Count == 0) return;
@@ -300,11 +381,22 @@ namespace HideoutSiege
             var look = SiegeBlastLook.Rubble();
             var scorch = new Material(Shader.Find("Sprites/Default")) { color = new Color(.04f, .035f, .03f, .7f) };
             var random = new System.Random(7);
+            // Where each repair's put down, and what it's for: one there already, near enough, offers this kind's repair too
+            // (the front door's shutter blown in the doorway beside the door: two spots in one and the second was out of reach).
+            var zonesAt = new List<(List<string> Kinds, Vector3 At)>();
+            var floors = new List<Vector3>();
             foreach (var part in damage)
             {
                 // On the floor, or not at all: one left at the height it was broken at hung across the doorway.
-                if (!Physics.Raycast(part.At + Vector3.up * .5f, Vector3.down, out var floor, 3f, EFTHardSettings.Instance.MOVEMENT_MASK, QueryTriggerInteraction.Ignore)) continue;
+                // Hideout Extensions' rooms are floored on the Default layer, not the hideout's floor layers.
+                if (!Physics.Raycast(part.At + Vector3.up * .5f, Vector3.down, out var floor, 3f, EFTHardSettings.Instance.MOVEMENT_MASK | 1 << LayerMask.NameToLayer("Default"), QueryTriggerInteraction.Ignore)) { missing++; continue; }
                 Vector3 at = floor.point;
+                // Its repair, where it is: look down at the rubble and it's there, not only at the Security station. Low over
+                // the floor, so a door or a shutter's switch in the doorway it's in is still yours to use. Not where one's
+                // already offered (two blown defences side by side).
+                var near = zonesAt.FirstOrDefault(z => (z.At - at).sqrMagnitude < 1.5f * 1.5f);
+                if (near.Kinds == null) zonesAt.Add((new List<string> { part.Kind }, at));
+                else if (!near.Kinds.Contains(part.Kind)) near.Kinds.Add(part.Kind);
                 // The front door gets rubble, not a dark patch in front of it.
                 if (part.Kind != "frontdoor")
                 {
@@ -327,7 +419,11 @@ namespace HideoutSiege
                     rock.AddComponent<MeshRenderer>().sharedMaterial = look;
                 }
             }
-            Plugin.Log.LogInfo($"[siege] {damage.Count} things a siege broke are still broken in the hideout.");
+            foreach (var (kinds, at) in zonesAt)
+                SiegeDoorUpgrades.Zone(SiegeDoorUpgrades.RepairPlace + string.Join("+", kinds), style.scene, at + Vector3.up * .3f, Quaternion.identity, new Vector3(1.2f, .5f, 1.2f), root.transform);
+            Zones.AddRange(root.GetComponentsInChildren<SiegeDoorInteractive>(true));
+            if (missing == 0 || tries == 0 || tries >= Tries)
+                Plugin.Log.LogInfo($"[siege] {damage.Count} things a siege broke are still broken in the hideout{(missing > 0 ? $" ({missing} with no floor found under them{(tries >= Tries ? ", left out" : " yet")})" : "")}.");
         }
     }
 }
