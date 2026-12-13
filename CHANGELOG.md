@@ -2,6 +2,16 @@
 
 What changed in each version of Tushonka: Hideout Last Stand, newest first. How everything works now is in the [README](README.md).
 
+## 1.0.4 (13 December 2026)
+
+Same requirements as 1.0.3. Only the plugin has changed.
+
+### Fixed
+
+- **Locked in place with "Can't go there" during a defence.** Stepping just past the edge of the floor the siege had mapped (by the generator or the gym's way in, for some) sent you back to a spot that was itself past the edge, every frame, so you couldn't move and had to close the game. You're sent back to the last place that was checked and found good now, and further back each time if that doesn't hold. If the same spot keeps turning you back, it's trusted for a few metres around, so you're never stuck. The log says what was wrong with the floor there, to help put it right.
+- **PIT Fireteams teammates threw errors looking for cover** in parts of the hideout with no cover points of their own. Those parts now start their search from the nearest cover point.
+- **Gas was thrown where a defender had died.** Attackers throw gas at someone holed up out of their sight. If that player died, the spot still counted as somewhere to gas. It no longer does, as with flashbangs.
+
 ## 1.0.3 (13 December 2026)
 
 Same requirements as 1.0.2. Update the server mod as well as the plugin.

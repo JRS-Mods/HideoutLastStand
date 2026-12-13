@@ -419,13 +419,16 @@ namespace HideoutSiege
                 yield return new WaitForSeconds(2f);
                 if (!MayGas(wave)) continue;
                 var gassers = attackers.Where(b => b != null && !b.IsDead && !Waiting.Contains(b) && !Breachers.Contains(b) && !SiegeGas.Throwing(b) && SiegeGas.GasOn(b) != null).ToList();
-                foreach (var d in Defenders())
+                var live = Defenders();
+                foreach (var d in live)
                 {
                     if (d == null) continue;
                     bool seen = attackers.Any(b => b != null && !b.IsDead && SawYouOf(b, d));
                     if (seen) { hidden.Remove(d); continue; }
                     if (!hidden.ContainsKey(d)) hidden[d] = Time.time;
                 }
+                // Whoever's dead or gone since isn't holed up anywhere, as for the flashbangs: gas went where one had died.
+                foreach (var gone in hidden.Keys.Where(d => d == null || !live.Contains(d)).ToList()) hidden.Remove(gone);
                 Player holed = hidden.Where(h => h.Key != null && Time.time - h.Value >= HoledUpAfter && !SiegeGas.In(h.Key.Position + Vector3.up * 1.5f))
                     .OrderBy(h => h.Value).Select(h => h.Key).FirstOrDefault();
                 if (holed == null || gassers.Count == 0) continue;

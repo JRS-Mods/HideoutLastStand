@@ -199,7 +199,7 @@ namespace HideoutSiege
             return WalkFrom(start);
         }
 
-        private static Dictionary<(int, int, int), Vector3> WalkFrom(Vector3 start)
+        private static Dictionary<(int, int, int), Vector3> WalkFrom(Vector3 start, int most = 200000)
         {
             int mask = EFTHardSettings.Instance.MOVEMENT_MASK;
             var cells = new Dictionary<(int, int, int), Vector3>();
@@ -210,7 +210,7 @@ namespace HideoutSiege
             // With the doors and your defences out of the way: attackers need the floor on both sides of them.
             SiegeBreach.WithDoorsOpen(() => SiegeDecor.WithDefencesOut(() =>
             {
-                while (queue.Count > 0 && cells.Count < 200000)
+                while (queue.Count > 0 && cells.Count < most)
                 {
                     Vector3 from = queue.Dequeue();
                     foreach (var dir in directions)
@@ -229,6 +229,7 @@ namespace HideoutSiege
         }
 
         private static List<Vector3> preWalk;
+        private const int IslandMost = 8000;
 
         /// <summary>
         /// For the tunnel, dug before the floor's walked for good: whether the floor as it stands reaches into this
@@ -269,13 +270,26 @@ namespace HideoutSiege
                 found = Floor(p, 1.5f, mask, out start);
             }
             if (!found) return $"[map] The {name}: no floor to stand on anywhere in it.";
-            var island = WalkFrom(start).Values.ToList();
-            var main = preWalk ?? new List<Vector3>();
+            // Not the whole hideout's worth: asked mid-siege (SiegeNoGo), this mustn't stall the game.
+            var islandCells = WalkFrom(start, IslandMost);
+            var island = islandCells.Values.ToList();
+            var main = preWalk != null && preWalk.Count > 0 ? preWalk : Walkable;
             if (main.Count == 0) return $"[map] The {name}: the hideout's own floor wasn't walked.";
+            // Walked from here it reaches the hideout's floor: the walk gets here from there only one way round (a step up
+            // it takes down but not up, say), not something in between. And the search below would be the whole floor twice.
+            var mainKeys = new HashSet<(int, int, int)>(main.Select(Key));
+            if (islandCells.Keys.Any(mainKeys.Contains))
+                return $"[map] The {name}: walked from {start:F2}, it joins the hideout's floor ({island.Count * Cell * Cell:F0} m2 walked{(island.Count >= IslandMost ? ", stopped there" : "")}): the floor's walk gets here only one way round.";
             var box = new Bounds(main[0], Vector3.zero);
             foreach (var p in main) box.Encapsulate(p);
             box.Expand(8f);
             var near = island.Where(box.Contains).ToList();
+            // Only the hideout's floor near this island is looked through for the nearest pair.
+            var islandBox = new Bounds(island[0], Vector3.zero);
+            foreach (var q in island) islandBox.Encapsulate(q);
+            islandBox.Expand(8f);
+            main = main.Where(islandBox.Contains).ToList();
+            if (main.Count == 0) return $"[map] The {name} can't be walked to, and none of the hideout's floor is within 4 m of it.";
             var text = new System.Text.StringBuilder($"[map] The {name} can't be walked to. Walked from inside it: {island.Count * Cell * Cell:F0} m2, x {island.Min(p => p.x):F1} to {island.Max(p => p.x):F1}, z {island.Min(p => p.z):F1} to {island.Max(p => p.z):F1}, y {island.Min(p => p.y):F2} to {island.Max(p => p.y):F2}.");
             if (near.Count == 0) return text.Append(" None of it comes within 4 m of the hideout's floor.").ToString();
             Vector3 a = default, b = default;
@@ -576,7 +590,26 @@ namespace HideoutSiege
                 if (!cell.HaveStartPointId) cell.SetClosestsPoint(point);
                 cell.PointsIds.Add(point.Id);
             }
-            Plugin.Log.LogInfo($"[map] AI data: {nx}x{ny}x{nz} cells, {covers.Points.Count} cover points.");
+            // Every cell a place to start looking from, the nearest cover point if none is in it. A bot's cover search that
+            // finds nothing else falls back on its cell's (CoverPointMaster.GetCoverPointMain2: PointStartSearch.GetById), and
+            // a cell with none threw, mid-fight, in PIT's teammates' cover search (a player's log, 2026-12-13).
+            int filled = 0;
+            if (covers.Points.Count > 0)
+                foreach (var v in voxels.VoxelsList)
+                {
+                    if (v.HaveStartPointId) continue;
+                    Vector3 middle = v.Position + new Vector3(5f, 2.5f, 5f);
+                    GroupPoint nearest = covers.Points[0];
+                    float best = float.MaxValue;
+                    foreach (var p in covers.Points)
+                    {
+                        float d = (p.Position - middle).sqrMagnitude;
+                        if (d < best) { best = d; nearest = p; }
+                    }
+                    v.SetClosestsPoint(nearest);
+                    filled++;
+                }
+            Plugin.Log.LogInfo($"[map] AI data: {nx}x{ny}x{nz} cells, {covers.Points.Count} cover points ({filled} cells with none of their own start from the nearest).");
 
             if (Object.FindObjectOfType<AIStationaryController>() == null) Make<AIStationaryController>("AIStationaryController");
         }
