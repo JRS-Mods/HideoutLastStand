@@ -156,7 +156,9 @@ namespace HideoutSiege
         /// Whether he's got better to do than fire at where you might be (or at a door): one of you is in sight, or he's
         /// under fire or was hit in the last few seconds.
         /// </summary>
-        internal static bool Distracted(BotOwner bot, bool gameEyes = true)
+        internal static bool Distracted(BotOwner bot, bool gameEyes = true) => Distracted(bot, gameEyes, null, default);
+
+        internal static bool Distracted(BotOwner bot, bool gameEyes, Transform through, Vector3 normal)
         {
             if (bot == null || bot.IsDead) return true;
             try
@@ -165,7 +167,7 @@ namespace HideoutSiege
                 if (memory != null && (memory.IsUnderFire || Time.time - memory.LastTimeHit < 3f)) return true;
             }
             catch (Exception) { }
-            return Sees(bot, gameEyes);
+            return Sees(bot, gameEyes, through, normal);
         }
 
         // Just after a flashbang: those near it rush in while you're blind.
@@ -315,7 +317,14 @@ namespace HideoutSiege
         }
 
         // In sight of any of you: what its own AI says, or a clear line from its eyes to one of you.
-        internal static bool Sees(BotOwner bot, bool gameEyes = true)
+        internal static bool Sees(BotOwner bot, bool gameEyes = true) => Sees(bot, gameEyes, null, default);
+
+        /// <summary>
+        /// The same, but a line through this doorway (a shutter that's down in it, facing <paramref name="normal"/>) doesn't
+        /// count: its frame's sides aren't solid to a line, and the breacher sent to blow it saw you past its edge, fought you
+        /// instead, and it was never blown (a player's report).
+        /// </summary>
+        internal static bool Sees(BotOwner bot, bool gameEyes, Transform through, Vector3 normal)
         {
             // The game's own sight goes through what it doesn't know is solid (a shutter, our defences): with one of those in
             // between, only the clear line below counts.
@@ -332,12 +341,27 @@ namespace HideoutSiege
             {
                 Vector3 chest = defenders[i].Position + Vector3.up * 1.3f;
                 if ((chest - eye).sqrMagnitude > Sight * Sight) continue;
-                if (!Physics.Linecast(eye, chest, mask, QueryTriggerInteraction.Ignore)) return true;
+                if (!Physics.Linecast(eye, chest, mask, QueryTriggerInteraction.Ignore) && !Through(eye, chest, through, normal)) return true;
                 // Your head over cover, or round a corner, counts as well.
                 var theirHead = defenders[i].PlayerBones?.Head;
-                if (theirHead != null && !Physics.Linecast(eye, theirHead.position, mask, QueryTriggerInteraction.Ignore)) return true;
+                if (theirHead != null && !Physics.Linecast(eye, theirHead.position, mask, QueryTriggerInteraction.Ignore) && !Through(eye, theirHead.position, through, normal)) return true;
             }
             return false;
+        }
+
+        // Whether a line goes through the doorway a shutter's down in.
+        private static bool Through(Vector3 a, Vector3 b, Transform shutter, Vector3 normal)
+        {
+            if (shutter == null || !shutter.gameObject.activeInHierarchy || SiegeShutters.IsOpen(shutter)) return false;
+            Vector3 n = new Vector3(normal.x, 0f, normal.z);
+            if (n.sqrMagnitude < .01f) return false;
+            n.Normalize();
+            Vector3 at = shutter.position;
+            float da = Vector3.Dot(a - at, n), db = Vector3.Dot(b - at, n);
+            if (da * db > 0f) return false;
+            Vector3 cross = a + (b - a) * (da / (da - db));
+            Vector3 across = Vector3.Cross(Vector3.up, n);
+            return Mathf.Abs(Vector3.Dot(cross - at, across)) < 1f && cross.y > at.y - .3f && cross.y < at.y + 2.5f;
         }
 
         // Along the siege's own floor, as far toward the spot as it goes: up to a shut door, if that's what's in the way (the
@@ -370,6 +394,9 @@ namespace HideoutSiege
             Vector3 to = UnityEngine.AI.NavMesh.SamplePosition(target, out var there, 1.5f, all) ? there.position : target;
             if (!UnityEngine.AI.NavMesh.CalculatePath(start, to, all, route) || route.status == UnityEngine.AI.NavMeshPathStatus.PathInvalid || route.corners.Length < 2)
                 return UnityEngine.AI.NavMeshPathStatus.PathInvalid;
+            // SAIN's own walking pauses the game's for a bot it's moving, and leaves it paused: a breacher sent by the siege
+            // then stood jammed short of his door (2026-12-13).
+            if (bot.Mover != null && bot.Mover.Pause) bot.Mover.Pause = false;
             bot.GoToByWay(route.corners, .3f);
             if (tracks.TryGetValue(bot, out var given)) given.NextCorner = route.corners[1];
             return route.status;

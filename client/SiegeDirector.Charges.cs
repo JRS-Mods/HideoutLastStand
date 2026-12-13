@@ -116,7 +116,7 @@ namespace HideoutSiege
                     var b = shooters[i];
                     // Only a clear line to one of you counts: the game's own sight sees you through the shutter they're
                     // shooting at, and they'd stand there trying to shoot you through it.
-                    if (b != null && !b.IsDead && b.GetPlayer != null && !SiegePush.Distracted(b, false)) continue;
+                    if (b != null && !b.IsDead && b.GetPlayer != null && !SiegePush.Distracted(b, false, wall, way)) continue;
                     OffTheShooting(b, aim);
                     shooters.RemoveAt(i);
                 }
@@ -124,7 +124,7 @@ namespace HideoutSiege
                 bool route = Time.time >= nextRoute, reaim = Time.time >= nextAim;
                 if (route) nextRoute = Time.time + 1f;
                 if (reaim) nextAim = Time.time + 2.5f;
-                bool firing = false;
+                bool firing = false, atIt = false;
                 foreach (var b in shooters)
                 {
                     Vector3 spot = spots[b];
@@ -147,12 +147,16 @@ namespace HideoutSiege
                         }
                     }
                     // Aimed afresh now and then: each burst drifts it a little.
+                    atIt = true;
                     if (reaim || !SiegePush.Suppressing(b)) SiegePush.Suppress(b, aim + new Vector3(Random.Range(-.25f, .25f), Random.Range(-.3f, .3f), Random.Range(-.25f, .25f)), 3.5f, true);
                     // Only rounds actually going off count (a burst, or one in the last second and a half): standing there
                     // with the gun up, reloading, or a gun that won't fire, it doesn't give.
                     if (SiegePush.FiredLately(b, 1.5f)) firing = true;
                 }
-                if (firing)
+                // At it but not a round going off: SAIN's fighting can have his gun (the siege's own layer, which does the
+                // firing, isn't the one running him), and it stood at 0 of 30 s for good (a player's report: three minutes at
+                // a shutter). As fast all the same: at half speed a shutter took a minute (2026-12-13).
+                if (firing || atIt)
                 {
                     done += Time.deltaTime;
                     // Getting somewhere: not given up on while they're at it.

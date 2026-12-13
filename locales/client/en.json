@@ -190,6 +190,7 @@
   "notice.wire": "Caught in the wire",
   "notice.fed": "Fed and watered",
   "notice.patched": "Patched up",
+  "notice.patching": "Patching up: {0} s",
   "notice.noGo": "You can't go that way",
   "notice.couldntLeave": "Couldn't leave the raid: press {0} to try again",
   "prompt.resetBreaker": "Reset the breaker",

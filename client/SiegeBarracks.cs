@@ -151,6 +151,7 @@ namespace HideoutSiege
         /// <summary>Your PIT teammates as the server has them now, or null if it couldn't be asked.</summary>
         private static List<string> Roster()
         {
+            if (!SiegeCompat.PitInstalled) return null;
             try
             {
                 var json = JToken.Parse(RequestHandler.GetJson("/singleplayer/pitfireteam/teammates") ?? "null");

@@ -2,6 +2,37 @@
 
 What changed in each version of Tushonka: Hideout Last Stand, newest first. How everything works now is in the [README](README.md).
 
+## 1.0.2 (13 December 2026)
+
+Same requirements as 1.0.1. Update the server mod as well as the plugin.
+
+### Changed
+
+- **Smoke and gas only come with the ventilation event.** Attackers throw smoke, and CS gas in a gas siege, only while the Vents are cut. A siege that doesn't cut them brings neither, and restoring the Vents stops both. Attackers no longer carry smoke grenades of their own the rest of the time.
+- **The smoke comes in from the stairs.** With the ventilation cut, those waiting at the top of the stairs throw smoke from where they are. Once they're in, they lay it deeper and deeper along the way to you as each cloud builds.
+- **The sentry can't be taken over by hand.** It's automated: there's no Operate on it in a siege any more. You still load it in the hideout as before.
+- **The sentry's fire can be seen.** Each round leaves a bright tracer and a flash at the barrel, and the gun kicks as it fires.
+- **The Medstation heals over time between waves**, about half the time left in the break (8 to 60 seconds), with a "Patching up" countdown on screen. It now also clears pain, tremors, concussion and the rest, which it left before. A wave starting cuts it short.
+- **Tagilla breaks doors and shutters with his hammer.** Two swings and they're down: he doesn't need a charge.
+- **The attackers' tunnel is longer** (up to 14 m, as there's room) with a second earth bank, and those waiting in it wait at the far end. They could be shot from the hole as soon as its wall was down.
+- **The cultist room off the stairs is out of bounds**, like the area past its gate, where the attackers wait.
+- **Attackers carry their kit in a practice too** (meds and flashbangs, and smoke or gas with the ventilation event). A practice still risks nothing of yours.
+- **No message on screen as you wake up from the couch.** The block of white text (your gear on the racks, your sentries' rounds, what's not rebuilt) is gone.
+
+### Fixed
+
+- **Attackers you killed where they wait couldn't be looted.** In the tunnel, past the cultist gate or in the cultist room, where players can't go. Once a body settles there, it's laid on the floor just your side of the way in, and so is anything left lying loose there.
+- **Attackers stood in doorways for minutes.** Mostly in Hideout Extensions' rooms, on the way in from the tunnel: the doorway wasn't blocked as far as the attackers' walking went, so nothing ever moved them on. One jammed out of your sight is walked on a step at a time now. If it's a shut door he's against, someone's sent to blow it.
+- **The charge on the front door sometimes never went on.** The man setting it, or the ones waiting on the stairs, kept walking back down against the door from outside, gun poking through it. SAIN went on steering them while the siege was holding them still. Those waiting now stay where they're put.
+- **Attackers sent to blow a shutter stood there fighting instead.** They saw you through the shutter and took it for a clear line. Shooting a shutter down with no charges left could also stall at nothing done, which took three minutes in one report. Both are fixed: they set the charge or shoot it through.
+- **An attacker could jam in Hideout Extensions' wide openings** on his way to a breach and be sent again and again. He's walked on along his way.
+- **An attacker that couldn't be killed.** A hit on him threw an error in the game's own code, so he took a whole sentry's rounds and stayed up, and the wave couldn't end. One whose hit fails like that is now killed.
+- **Bad frame drops while the sentry fired.** A dead man's dropped gun, still smoking from its last shot, threw an error every frame it was drawn (thousands in one siege). Those are now skipped.
+- **The sentry floated above the floor**, fired with no tracer or flash, and could vanish from sight: the setting that stops drawing bodies and dropped things out of sight took it for a dropped gun. It stands on the floor and is always drawn now.
+- **Bodies were drawn in pieces, or a dead teammate's gun hung in the air with no body under it**, with **Bodies out of sight not drawn** on. Bodies themselves are always drawn now; only what's dropped is hidden out of sight.
+- **Without PIT Fireteams (or with its client but not its server mod), the server's log filled with "Unhandled" errors**, one every few seconds in the hideout. The siege only asks PIT about your teammates when PIT is there to answer.
+- **Attackers sent to breach gave up on the way** after a set 15 seconds, however far they had to walk. The time now depends on the length of the walk.
+
 ## 1.0.1 (12 December 2026)
 
 ### Added

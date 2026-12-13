@@ -421,16 +421,22 @@ namespace HideoutSiege
         {
             internal LootItem Item;
             internal Renderer[] Parts;
+            // Exactly what was switched off, so it's exactly that which comes back.
+            internal readonly List<Renderer> Off = new List<Renderer>();
             internal Bounds Box;
             internal float NextBox;
             internal bool Hidden;
+            // Looks in a row that found it out of sight: hidden only after a few.
+            internal int Unseen;
         }
 
         private static readonly List<Lying> lying = new List<Lying>();
         private static readonly HashSet<LootItem> known = new HashSet<LootItem>();
         private static float nextBodyLook, nextBodySight;
         private static bool bodiesOn;
-        private const float BodyAlwaysWithin = 6f;
+        // Always drawn this near; out of sight this many looks in a row (.15 s apart) before it's hidden.
+        private const float BodyAlwaysWithin = 12f;
+        private const int UnseenLooks = 4;
 
         private static void Bodies(bool on)
         {
@@ -452,8 +458,13 @@ namespace HideoutSiege
                     foreach (var item in world.LootList)
                     {
                         if (!(item is LootItem loot) || loot == null || !known.Add(loot)) continue;
+                        // A sentry is the game's loot too: never hidden, and its shadow's its own (hiding it read as it vanishing).
+                        if (loot is StationaryWeapon) continue;
                         var parts = loot.GetComponentsInChildren<Renderer>(true);
                         foreach (var r in parts) if (r != null && r.shadowCastingMode == ShadowCastingMode.On) r.shadowCastingMode = ShadowCastingMode.Off;
+                        // The dead themselves are always drawn: hiding them drew bodies in pieces, then a dead teammate's
+                        // gun hung in the air with no body under it (2026-12-13). Only their shadows go.
+                        if (loot is Corpse) continue;
                         lying.Add(new Lying { Item = loot, Parts = parts });
                     }
                 }
@@ -475,10 +486,19 @@ namespace HideoutSiege
                 var b = lying[i];
                 // Picked up, or gone with the siege.
                 if (b.Item == null) { lying.RemoveAt(i); continue; }
-                // Where it lies, now and then (it falls for a while after dying).
+                // Where it lies and what it's made of, now and then: it falls for a while after dying, and a body's parts
+                // aren't all there as it's first listed (its kit comes after, PIT changes a mate's gear). Hiding only the
+                // parts first found left bodies drawn in pieces (2026-12-13).
                 if (Time.unscaledTime >= b.NextBox)
                 {
                     b.NextBox = Time.unscaledTime + 2f;
+                    try
+                    {
+                        b.Parts = b.Item.GetComponentsInChildren<Renderer>(true);
+                        foreach (var r in b.Parts) if (r != null && r.shadowCastingMode == ShadowCastingMode.On) r.shadowCastingMode = ShadowCastingMode.Off;
+                    }
+                    catch (Exception) { }
+                    if (b.Hidden) { Unhide(b); b.Unseen = 0; }
                     bool any = false;
                     foreach (var r in b.Parts)
                     {
@@ -494,11 +514,19 @@ namespace HideoutSiege
                 bool see = (c - from).sqrMagnitude < BodyAlwaysWithin * BodyAlwaysWithin
                     || Clear(from, c, mask, near) || Clear(from, c + new Vector3(e.x, e.y, e.z) * .8f, mask, near) || Clear(from, c - new Vector3(e.x, -e.y, e.z) * .8f, mask, near)
                     || Clear(from, c + new Vector3(e.x, -e.y * .5f, -e.z) * .8f, mask, near) || Clear(from, c + new Vector3(-e.x, -e.y * .5f, e.z) * .8f, mask, near);
-                if (see) Unhide(b);
-                else if (!b.Hidden)
+                // Also the place it was listed at (a body's own spot, should its parts' box be off somewhere else).
+                if (!see)
+                {
+                    var at = b.Item.transform.position + Vector3.up * .3f;
+                    see = (at - from).sqrMagnitude < BodyAlwaysWithin * BodyAlwaysWithin || Clear(from, at, mask, near);
+                }
+                if (see) { b.Unseen = 0; Unhide(b); }
+                else if (!b.Hidden && ++b.Unseen >= UnseenLooks)
                 {
                     b.Hidden = true;
-                    foreach (var r in b.Parts) if (r != null) r.forceRenderingOff = true;
+                    b.Off.Clear();
+                    foreach (var r in b.Parts)
+                        if (r != null && !r.forceRenderingOff) { r.forceRenderingOff = true; b.Off.Add(r); }
                 }
             }
         }
@@ -511,7 +539,8 @@ namespace HideoutSiege
         {
             if (!b.Hidden) return;
             b.Hidden = false;
-            foreach (var r in b.Parts) if (r != null) r.forceRenderingOff = false;
+            foreach (var r in b.Off) if (r != null) r.forceRenderingOff = false;
+            b.Off.Clear();
         }
 
         // ---- the other cameras see everything ---------------------------------------------------------------------------
@@ -537,7 +566,7 @@ namespace HideoutSiege
                 foreach (var r in hidden) if (r != null) r.forceRenderingOff = !show;
                 foreach (var b in lying)
                     if (b.Hidden)
-                        foreach (var r in b.Parts) if (r != null) r.forceRenderingOff = !show;
+                        foreach (var r in b.Off) if (r != null) r.forceRenderingOff = !show;
             }
             catch (Exception) { }
         }

@@ -11,7 +11,7 @@ namespace HideoutSiege
     /// </summary>
     internal static class SiegeTunnelLook
     {
-        private const float Gap = 1.4f, BankDepth = .6f;
+        private const float Gap = 1.4f, BankDepth = .6f, SecondBankFrom = 8f;
         private static readonly List<GameObject> made = new List<GameObject>();
         private static readonly List<Mesh> shaped = new List<Mesh>();
         private static Material dirt, timber, scorch, burnt, stone, bulb;
@@ -78,17 +78,34 @@ namespace HideoutSiege
             Dug(At(bank - BankDepth / 2f - .02f, -width / 2f, 0f), across, bankWidth, Vector3.up, height, -outward, Rough * 1.2f, 8);
             Dug(At(bank - BankDepth / 2f, bankEdge + .02f, 0f), outward, BankDepth, Vector3.up, height, across, Rough * .5f, 9);
             Dug(At(bank + BankDepth / 2f + .02f, -width / 2f, 0f), across, bankWidth, Vector3.up, height, outward, Rough, 10);
+            // A long tunnel has a second bank further in, across from the other wall: round the first, round the second, and
+            // nothing waiting beyond it can be seen (or shot) from the hole.
+            float last = bank, second = -1f, secondEdge = Gap / 2f - bankWidth / 2f;
+            if (length >= SecondBankFrom)
+            {
+                second = Mathf.Min(bank + 3.5f, length - 2.5f);
+                var heap2 = Slab(At(second, Gap / 2f, height / 2f), facing, new Vector3(bankWidth, height, BankDepth), dirt, solid: true);
+                SiegeDefences.BulletBox(heap2.transform, Vector3.zero, Vector3.one, EFT.Ballistics.MaterialType.Soil);
+                Dug(At(second - BankDepth / 2f - .02f, width / 2f - bankWidth, 0f), across, bankWidth, Vector3.up, height, -outward, Rough * 1.2f, 11);
+                Dug(At(second - BankDepth / 2f, secondEdge - .02f, 0f), outward, BankDepth, Vector3.up, height, -across, Rough * .5f, 12);
+                Dug(At(second + BankDepth / 2f + .02f, width / 2f - bankWidth, 0f), across, bankWidth, Vector3.up, height, outward, Rough, 13);
+                for (int i = 0; i < 3; i++)
+                    Slab(At(second - BankDepth / 2f - .2f - Jitter(.1f), Gap / 2f + Jitter(bankWidth / 3f), .25f + Jitter(.1f)),
+                         facing * Quaternion.Euler(-30f + Jitter(10f), Jitter(25f), Jitter(10f)), new Vector3(.6f + Jitter(.2f), .5f, .7f), dirt);
+                last = second;
+            }
             // Stones and clods lying where they fell out of the digging: along the foot of the walls, mostly.
             for (int i = 0; i < 22; i++)
             {
                 float d = .3f + (float)random.NextDouble() * (length - .6f);
                 float side = (i % 3 == 0 ? Jitter(width / 2f - .4f) : (i % 2 == 0 ? 1f : -1f) * (width / 2f - .2f - (float)random.NextDouble() * .3f));
                 if (Mathf.Abs(d - bank) < BankDepth && side < bankEdge) continue;
+                if (second > 0f && Mathf.Abs(d - second) < BankDepth && side > secondEdge) continue;
                 float s = .07f + (float)random.NextDouble() * .16f;
                 Lump(At(d, side, s * .3f), Quaternion.Euler(Jitter(180f), Jitter(180f), Jitter(180f)), new Vector3(s * 1.3f, s * .8f, s), i, i % 4 == 0 ? dirt : stone);
             }
             // What they've been sitting on while they dug, past the bank where the lamp is.
-            float camp = Mathf.Min(bank + 1.3f, length - .5f);
+            float camp = Mathf.Min(last + 1.3f, length - .5f);
             Slab(At(camp + .3f, -width / 2f + .45f, .2f), facing * Quaternion.Euler(0f, 14f, 0f), new Vector3(.5f, .4f, .38f), timber);
             Slab(At(camp + .26f, -width / 2f + .43f, .51f), facing * Quaternion.Euler(0f, -9f, 0f), new Vector3(.36f, .22f, .3f), timber);
             // Earth spilling down its front, so it reads as a heap rather than a wall.
@@ -98,7 +115,7 @@ namespace HideoutSiege
 
             // Their work lamp, round the bank: a glow past it that the hideout's power has nothing to do with.
             var lamp = new GameObject(SiegeLights.OwnLight + " tunnel lamp").AddComponent<Light>();
-            lamp.transform.position = At(Mathf.Min(bank + 1.2f, length - .4f), width / 2f - Gap / 2f, 1.9f);
+            lamp.transform.position = At(Mathf.Min(last + 1.2f, length - .4f), second > 0f ? -width / 2f + Gap / 2f : width / 2f - Gap / 2f, 1.9f);
             lamp.type = LightType.Point;
             lamp.color = new Color(1f, .72f, .42f);
             lamp.range = 4f;
@@ -110,7 +127,7 @@ namespace HideoutSiege
             Lump(hung, Quaternion.identity, Vector3.one * .08f, -1, bulb);
             Slab(hung + Vector3.up * ((y + height - hung.y) / 2f + .03f), Quaternion.identity, new Vector3(.012f, Mathf.Max(.05f, y + height - hung.y), .012f), timber);
             Physics.SyncTransforms();
-            return bank;
+            return last;
         }
 
         /// <summary>The wall's been blown: broken edges round the hole, and a scorch on the room's side.</summary>

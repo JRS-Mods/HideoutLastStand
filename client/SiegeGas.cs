@@ -76,7 +76,8 @@ namespace HideoutSiege
         }
 
         /// <summary>Whether the siege starting now brings gas.</summary>
-        internal static bool ThisSiege => Planned(HideoutCopy.Seed, DefenceRating.Tier(DefenceRating.Percent(HideoutCopy.Levels())));
+        // Only a siege that cuts the ventilation brings gas (the user, 2026-12-13): it's thrown while the air's bad.
+        internal static bool ThisSiege => SiegeEvents.SmokeThisSiege && Planned(HideoutCopy.Seed, DefenceRating.Tier(DefenceRating.Percent(HideoutCopy.Levels())));
 
         // ---- the clouds ----------------------------------------------------------------------------------------------------
 

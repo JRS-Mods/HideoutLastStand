@@ -92,35 +92,118 @@ namespace HideoutSiege
 
         private int entrySmokes, entrySmokeWave = -1;
 
-        // Through a breach any of you can see from where you are: one of them with a smoke throws it just inside, to come
-        // in behind it. A couple a wave at most, and not into gas (that does the same, and worse).
+        // A smoke screen that creeps in (the user's call, 2026-12-13): the first just inside the breach, thrown from out
+        // there (the top of the stairs, for the front door); once it's up, one of them who's come up into it throws the next
+        // a few metres deeper toward you, and the rest come up behind; and so on until it's on you or they've no more
+        // smoke. Never into gas, nor where it's smoky already (that one's passed over, the next goes beyond it).
         private IEnumerator SmokeEntry(Vector3 breach, int wave)
         {
+            // Only while the ventilation's cut (the user, 2026-12-13): smoke and gas are that event's, not every breach's.
+            if (!SiegeSmoke.Active) yield break;
             yield return new WaitForSeconds(3f);
-            if (finished || SiegeState.Phase != SiegePhase.Fighting) yield break;
             if (entrySmokeWave != wave) { entrySmokeWave = wave; entrySmokes = 0; }
-            if (entrySmokes >= 2) yield break;
-            Vector3 door = breach + Vector3.up * 1.2f;
-            int mask = LayersMaskController.HighPolyWithTerrainMask;
-            var watching = Defenders().Where(d => d != null && (d.Position - breach).sqrMagnitude < 30f * 30f
-                && !Physics.Linecast(d.Position + Vector3.up * 1.5f, door, mask, QueryTriggerInteraction.Ignore)).ToList();
-            if (watching.Count == 0) yield break;
-            var watcher = watching.OrderBy(d => (d.Position - breach).sqrMagnitude).First();
-            Vector3 way = Flat(watcher.Position - breach);
-            Vector3 want = breach + (way.sqrMagnitude > .01f ? way.normalized : Vector3.zero) * Mathf.Min(2.5f, way.magnitude * .5f);
-            if (!NavMesh.SamplePosition(want, out var floor, 2f, NavMesh.AllAreas) || SiegeSmoke.In(floor.position) || SiegeGas.Near(floor.position, 0f)) yield break;
-            foreach (var bot in attackers.Where(b => FreeToThrow(b) && (b.Position - breach).sqrMagnitude < 15f * 15f).OrderBy(b => (b.Position - breach).sqrMagnitude).Take(3).ToList())
+            int most = Mathf.Min(SmokeScreenMost, 2 + wave);
+            float deep = SmokeFirstIn;
+            Vector3 from = breach;
+            int missed = 0;
+            while (!finished && SiegeState.Phase == SiegePhase.Fighting && SiegeSmoke.Active && entrySmokes < most && missed < 3)
             {
-                var smoke = SiegeSmoke.On(bot);
-                if (smoke == null) continue;
-                if (!SiegeGas.Aim(bot, floor.position, out var at, out var data)) continue;
+                var defenders = Defenders().Where(d => d != null && (d.Position - breach).sqrMagnitude < SmokeScreenReach * SmokeScreenReach).ToList();
+                if (defenders.Count == 0) yield break;
+                var nearest = defenders.OrderBy(d => (d.Position - breach).sqrMagnitude).First();
+                if (!AlongTheWay(breach, nearest.Position, deep, out Vector3 spot, out float left)) yield break;
+                // Up to you: this one's the last.
+                bool last = left < SmokeStep;
+                if (SiegeSmoke.In(spot) || SiegeGas.Near(spot, 0f))
+                {
+                    if (last) yield break;
+                    deep += SmokeStep;
+                    continue;
+                }
+                // Whoever's nearest the last smoke (or the breach, for the first): those come up into it.
+                BotOwner thrower = null;
+                ThrowWeap grenade = null;
+                Vector3 at = spot;
+                AIGreanageThrowData data = null;
+                foreach (var bot in attackers.Where(b => FreeToSmoke(b) && (b.Position - from).sqrMagnitude < 18f * 18f).OrderBy(b => (b.Position - from).sqrMagnitude).Take(4))
+                {
+                    var smoke = SiegeSmoke.On(bot);
+                    if (smoke == null || !SiegeGas.Aim(bot, spot, out at, out data)) continue;
+                    thrower = bot;
+                    grenade = smoke;
+                    break;
+                }
+                if (thrower == null)
+                {
+                    missed++;
+                    if (missed == 1) Plugin.Log.LogInfo($"[siege] Smoke screen: none of them by {from:F1} with smoke and a throw to {spot:F1} ({entrySmokes} thrown): {WhoCouldSmoke(from)}.");
+                    yield return new WaitForSeconds(2f);
+                    continue;
+                }
+                missed = 0;
                 bool thrown = false;
                 entrySmokes++;
-                yield return SiegeGas.Throw(bot, smoke, data, at, ok => thrown = ok, isGas: false, what: "smoke over the way in");
-                if (thrown) SiegePush.PushIn(at, 8f);
-                else entrySmokes--;
-                yield break;
+                yield return SiegeGas.Throw(thrower, grenade, data, at, ok => thrown = ok, isGas: false, what: entrySmokes == 1 ? "smoke over the way in" : $"smoke {deep:F0} m in, the screen creeping toward you");
+                if (!thrown) { entrySmokes--; missed++; yield return new WaitForSeconds(1.5f); continue; }
+                SiegePush.PushIn(at, SmokeBuilds + 3f);
+                if (last) yield break;
+                from = at;
+                deep = Flat(at - breach).magnitude + SmokeStep;
+                // The cloud takes a few seconds to fill; then on from inside it.
+                yield return new WaitForSeconds(SmokeBuilds);
             }
+        }
+
+        private const float SmokeFirstIn = 2.5f, SmokeStep = 4.5f, SmokeBuilds = 6f, SmokeScreenReach = 40f;
+
+        // Free to throw a smoke for the screen: as for anything else, or one still held outside (up on the stairs, the very
+        // one to throw it from the top: his hands are his own, and the throw's worked by the siege). Not one in a fight his
+        // own AI has: it takes his hands back from the grenade. Three seconds after the breach, everyone near it was one or
+        // the other, and the screen never started (2026-12-13).
+        private bool FreeToSmoke(BotOwner b) => b != null && !b.IsDead && !Breachers.Contains(b) && !SiegeGas.Throwing(b)
+            && b != thief && b != carrier && b != prisoner && !EmptyHanded(b) && (Waiting.Contains(b) || !InFight(b));
+
+        // For the log: why nobody near there threw.
+        private string WhoCouldSmoke(Vector3 from)
+        {
+            int near = 0, smoke = 0, free = 0, fighting = 0, busy = 0;
+            foreach (var b in attackers)
+            {
+                if (b == null || b.IsDead || (b.Position - from).sqrMagnitude >= 18f * 18f) continue;
+                near++;
+                if (SiegeSmoke.On(b) == null) continue;
+                smoke++;
+                if (FreeToSmoke(b)) free++;
+                else if (InFight(b)) fighting++;
+                else busy++;
+            }
+            return $"{near} near, {smoke} with smoke, {free} free (no throw from where they are), {fighting} fighting, {busy} busy";
+        }
+        private const int SmokeScreenMost = 5;
+
+        // This far along the walk from there toward here (a point on the floor), and how much further the walk goes.
+        private static bool AlongTheWay(Vector3 from, Vector3 to, float far, out Vector3 point, out float left)
+        {
+            point = from;
+            left = 0f;
+            if (!NavMesh.SamplePosition(from, out var a, 2f, NavMesh.AllAreas) || !NavMesh.SamplePosition(to, out var b, 2f, NavMesh.AllAreas)) return false;
+            var path = new NavMeshPath();
+            if (!NavMesh.CalculatePath(a.position, b.position, NavMesh.AllAreas, path) || path.corners.Length < 2) return false;
+            float walked = 0f, total = 0f;
+            for (int i = 1; i < path.corners.Length; i++) total += Vector3.Distance(path.corners[i - 1], path.corners[i]);
+            point = path.corners[path.corners.Length - 1];
+            for (int i = 1; i < path.corners.Length; i++)
+            {
+                float leg = Vector3.Distance(path.corners[i - 1], path.corners[i]);
+                if (walked + leg >= far)
+                {
+                    point = Vector3.Lerp(path.corners[i - 1], path.corners[i], (far - walked) / Mathf.Max(leg, .01f));
+                    break;
+                }
+                walked += leg;
+            }
+            left = Mathf.Max(0f, total - far);
+            return true;
         }
 
         // ---- clearing rooms ------------------------------------------------------------------------------------
@@ -199,12 +282,14 @@ namespace HideoutSiege
                 var held = SiegeSmoke.On(b);
                 if (held == null) continue;
                 carrying++;
-                if (Waiting.Contains(b) || Breachers.Contains(b) || SiegeGas.Throwing(b)) { busy++; continue; }
+                // Those held waiting (at the top of the stairs, in the tunnel) throw too: from where they wait, so the smoke
+                // starts on the stairs and comes on in as they do (the user, 2026-12-13). Before, they were busy and none went.
+                if (Breachers.Contains(b) || SiegeGas.Throwing(b) || b == thief || b == carrier || b == prisoner || EmptyHanded(b)) { busy++; continue; }
                 float d = defenders.Min(p => (p.Position - b.Position).sqrMagnitude);
                 if (d > 45f * 45f) { far++; continue; }
                 // From cover, as the gas goes: one in a fight with you has his own AI's gun in his hands, and never throws.
                 // SAIN's fight takes his hands back as soon as he's handed the grenade: only one out of it throws.
-                if (SiegePush.Sees(b) || InFight(b)) { seeing++; continue; }
+                if (!Waiting.Contains(b) && (SiegePush.Sees(b) || InFight(b))) { seeing++; continue; }
                 if (d >= nearest) continue;
                 nearest = d;
                 thrower = b;
@@ -290,7 +375,8 @@ namespace HideoutSiege
 
         private bool MayGas(int wave)
         {
-            if (!gasSiege || !Plugin.SmarterAttackers.Value || !SiegeGas.Installed || finished) return false;
+            // Gas only while the ventilation's cut, as smoke.
+            if (!gasSiege || !Plugin.SmarterAttackers.Value || !SiegeGas.Installed || finished || !SiegeSmoke.Active) return false;
             if (gasWave != wave) { gasWave = wave; gasThisWave = 0; }
             return gasThisWave < GasAllowed(wave) && Time.time >= nextGas;
         }

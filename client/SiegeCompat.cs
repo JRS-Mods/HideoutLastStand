@@ -57,6 +57,11 @@ namespace HideoutSiege
             // layer is above SAIN's, so while it's walking an attacker to you, SAIN's isn't running and nothing moved him: he
             // stood with a route to you and never took a step (most of those "isn't getting anywhere"). Its legs run then.
             Patch(harmony, "SAIN's walking", "SAIN.Patches.Movement.BotMoverManualFixedUpdatePatch", "PatchPrefix", nameof(SainLegs));
+            // SAIN walks a bot itself, from its own part of him that runs whatever his thinking's doing: the siege stopping
+            // his thinking to hold him outside didn't stop that (one walked off the stairs 40 times a wave, the one who'd set
+            // the charge back down to the door), and it fought the siege's own walk for a breacher (jammed short of the
+            // door, again and again: 2026-12-13). Not for anyone the siege is holding or walking.
+            Patch(harmony, "SAIN's own walking", "SAIN.SAINComponent.Classes.Mover.SAINMoverClass", "ManualUpdate", nameof(SainMoverHeld));
             SainForSmugglers();
             // PIT Fireteams: your AI teammates fight beside you. None of the attackers can be talked round into one of
             // them, or made a friendly encounter: they're all here for your hideout.
@@ -91,6 +96,44 @@ namespace HideoutSiege
 
         private static Func<string, bool> pitFollower;
         private static bool pitLooked;
+
+        // Whether PIT Fireteams is loaded: without it its server routes aren't there, and every ask was an "Unhandled" error
+        // in the server's log (every 4 seconds in the hideout). Looked for once PIT would have loaded (it loads after us).
+        private static bool? pitInstalled;
+        internal static bool PitInstalled
+        {
+            get
+            {
+                if (pitInstalled == null && UnityEngine.Time.frameCount >= 30)
+                    pitInstalled = AccessTools.TypeByName("pitTeam.Patches.SyntheticTeammateAutoJoinLoader") != null;
+                return pitInstalled == true && !pitServerMissing;
+            }
+        }
+
+        // PIT's client without its server mod (a player's report): every ask still an "Unhandled" error. The first ask that
+        // gets no roster back stops them for the session.
+        private static bool pitServerMissing;
+
+        /// <summary>A reply to PIT's teammates route: false (and no more asking) if it isn't a roster.</summary>
+        internal static bool PitAnswered(System.Threading.Tasks.Task<string> reply)
+        {
+            bool ok = false;
+            try
+            {
+                if (!reply.IsFaulted && !string.IsNullOrEmpty(reply.Result))
+                {
+                    var json = Newtonsoft.Json.Linq.JToken.Parse(reply.Result);
+                    ok = json.Type == Newtonsoft.Json.Linq.JTokenType.Array || json["data"] is Newtonsoft.Json.Linq.JArray;
+                }
+            }
+            catch (Exception) { }
+            if (!ok && !pitServerMissing)
+            {
+                pitServerMissing = true;
+                Plugin.Log.LogWarning("[compat] PIT Fireteams is loaded but its server didn't answer for your teammates (is its server mod installed?): not asking again this session.");
+            }
+            return ok;
+        }
 
         /// <summary>One of PIT Fireteams' AI teammates (yours or another player's): on your side, defending.</summary>
         internal static bool PitFollower(EFT.IPlayer player)
@@ -253,6 +296,22 @@ namespace HideoutSiege
             if (!SiegeLauncher.Selected || !(__0 is BotMover mover) || !SiegePush.Walking(mover._owner)) return true;
             __result = true;
             return false;
+        }
+
+        private static PropertyInfo sainBotOwner;
+
+        private static bool SainMoverHeld(object __instance)
+        {
+            if (!SiegeLauncher.Selected || __instance == null || SiegeDirector.Instance == null) return true;
+            try
+            {
+                if (sainBotOwner == null) sainBotOwner = AccessTools.Property(__instance.GetType(), "BotOwner");
+                var bot = sainBotOwner?.GetValue(__instance) as EFT.BotOwner;
+                if (bot == null) return true;
+                // Not those shooting a shutter down: SAIN aims for them.
+                return !(SiegeDirector.HeldStill(bot) || SiegePush.Walking(bot));
+            }
+            catch (Exception) { return true; }
         }
 
         // ORBIT's prefix says whether the game's own step runs: in a siege, always.

@@ -22,8 +22,9 @@ namespace HideoutSiege
         internal const string TunnelId = "hideoutsiege-tunnel";
         private const float TunnelWidth = 2.6f, HoleWidth = 1.7f, HoleHeight = 2.25f, Gap = .2f;
         // As long as there's room for, shortest last; and the further from the front door the better, up to a point (a tunnel
-        // to the far end of a long extension would leave them a long walk to anyone).
-        private static readonly float[] TunnelLengths = { 6f, 4.5f };
+        // to the far end of a long extension would leave them a long walk to anyone). Long, with a second bank, so they wait
+        // well back and out of sight: at 6 m, those waiting in it once its wall was down were shot from the hole (a report).
+        private static readonly float[] TunnelLengths = { 14f, 11f, 8f, 6f, 4.5f };
         // Room to spare round it, in the ground, so it isn't dug alongside another room's wall: the attackers waiting in a
         // tunnel there were a wall's thickness from that room, and one ended up in it. As much as there's room for.
         private static readonly float[] TunnelClearances = { 1.2f, .6f };
@@ -75,12 +76,25 @@ namespace HideoutSiege
         }
         internal static Vector3 TunnelCharge => TunnelHole + TunnelOut * (Gap / 2f + .05f) + Vector3.up * 1.1f;
 
+        /// <summary>
+        /// Somewhere a player's kept out of (the tunnel, past the gate, the cultist room): the way back into the hideout from
+        /// it, just this side, and what it is; null where a player can go. The tunnel only once its wall's down.
+        /// </summary>
+        internal static (Vector3 To, string What)? WayOut(Vector3 p)
+        {
+            if (InTunnel(p)) return TunnelOpen ? (TunnelHole - TunnelOut * 1.2f, "in the tunnel") : ((Vector3, string)?)null;
+            if (PastGate(p)) return (gateCentre - gateBeyond * 1.2f, "past the cultist gate");
+            if (InCultistRoom(p)) return (roomDoor - roomInward * 1.2f, "in the cultist room");
+            return null;
+        }
+
         /// <summary>Whether a charge going off here is the one on the tunnel's wall.</summary>
         internal static bool IsTunnelCharge(Vector3 at) => tunnelBuilt && (at - TunnelCharge).sqrMagnitude < .5f * .5f;
 
         internal static void Clear()
         {
             Gate = null;
+            roomFloor.Clear();
             GateHolding.Clear();
             TunnelHolding.Clear();
             if (plug != null) Object.Destroy(plug);
@@ -342,6 +356,7 @@ namespace HideoutSiege
             if (doors.Count == 0) { Plugin.Log.LogInfo("[siege] No cultist room doors: attackers wait up the stairs."); return; }
             Door near = doors[0], far = doors.Count > 1 ? doors[doors.Count - 1] : null;
             Vector3 nearCentre = SiegeBreach.CentreOf(near);
+            FenceRoom(near, nearCentre, landing);
             if (far != null)
             {
                 Vector3 farCentre = SiegeBreach.CentreOf(far);
@@ -360,6 +375,39 @@ namespace HideoutSiege
             var room = Spots(SiegeMap.Walkable.Where(p => Vector3.Dot(p - nearCentre, inward) > .8f && Mathf.Abs(p.y - nearCentre.y) < 2.5f && (p - nearCentre).sqrMagnitude < 8f * 8f), nearCentre);
             if (room.Count < 3) { Plugin.Log.LogInfo("[siege] No floor in the cultist room either: attackers wait up the stairs."); return; }
             Use(near, nearCentre, inward, room);
+        }
+
+        // The cultist room itself, behind the door off the stairs: kept from players as well as what's past its far door. They
+        // come through it from where they wait, and with only past the far door kept, players went up into it (a report).
+        private static Vector3 roomDoor, roomInward;
+        private static readonly List<Vector3> roomFloor = new List<Vector3>();
+        private const float RoomCellReach = .8f;
+
+        private static void FenceRoom(Door near, Vector3 centre, Vector3 landing)
+        {
+            roomFloor.Clear();
+            Vector3 inward = SiegeBreach.ThroughDoor(near);
+            if (Vector3.Dot(centre - landing, inward) < 0f) inward = -inward;
+            roomDoor = centre;
+            roomInward = Flat(inward).normalized;
+            foreach (Vector3 p in SiegeMap.Walkable.Where(p => Vector3.Dot(p - centre, roomInward) > .3f && Mathf.Abs(p.y - centre.y) < 2.5f && Flat(p - centre).sqrMagnitude < 9f * 9f)
+                .OrderBy(p => (p - centre).sqrMagnitude))
+            {
+                if (roomFloor.Count >= 300) break;
+                if (roomFloor.All(q => (q - p).sqrMagnitude > .45f * .45f)) roomFloor.Add(p);
+            }
+            Plugin.Log.LogInfo($"[siege] The cultist room past {near.transform.parent?.name} at {centre:F1} is kept from players: {roomFloor.Count} places in it.");
+        }
+
+        /// <summary>In the cultist room, behind the door off the stairs.</summary>
+        internal static bool InCultistRoom(Vector3 p)
+        {
+            if (roomFloor.Count == 0 || Vector3.Dot(p - roomDoor, roomInward) < .15f) return false;
+            if (p.y < roomDoor.y - 1.2f || p.y > roomDoor.y + 2.5f) return false;
+            if (Flat(p - roomDoor).sqrMagnitude < 1.2f * 1.2f) return true;
+            for (int i = 0; i < roomFloor.Count; i++)
+                if (Flat(roomFloor[i] - p).sqrMagnitude < RoomCellReach * RoomCellReach && Mathf.Abs(roomFloor[i].y - p.y) < 2f) return true;
+            return false;
         }
 
         private static void Use(Door door, Vector3 centre, Vector3 beyond, List<Vector3> spots)
@@ -419,7 +467,7 @@ namespace HideoutSiege
         private static void Plug()
         {
             TunnelHolding.AddRange(Spots(SiegeMap.Walkable.Where(p => tunnelFloor.Contains(new Vector2(p.x, p.z)) && Mathf.Abs(p.y - tunnelY) < .5f
-                && Vector3.Dot(p - TunnelHole, TunnelOut) > tunnelBank + .7f), TunnelHole + TunnelOut * (tunnelBank + 1f), 0f));
+                && Vector3.Dot(p - TunnelHole, TunnelOut) > tunnelBank + .7f), TunnelHole + TunnelOut * Mathf.Max(tunnelBank + 1f, tunnelLength - 1f), 0f));
             if (TunnelHolding.Count == 0)
             {
                 // Why not, for the log: whether the floor was walked in the tunnel at all, and at what height.

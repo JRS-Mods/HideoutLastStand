@@ -755,7 +755,7 @@ namespace HideoutSiege
             }
             // The doors now and then: a room built while you're here brings its own.
             if (started && root != null && Time.unscaledTime >= nextDoors) FindDoors();
-            if (started && !mustering && Time.unscaledTime >= nextRoll && rolling == null) { nextRoll = Time.unscaledTime + RollEvery; rolling = Task.Run(() => RequestHandler.GetJson("/singleplayer/pitfireteam/teammates")); }
+            if (started && !mustering && SiegeCompat.PitInstalled && Time.unscaledTime >= nextRoll && rolling == null) { nextRoll = Time.unscaledTime + RollEvery; rolling = Task.Run(() => RequestHandler.GetJson("/singleplayer/pitfireteam/teammates")); }
             if (rolling != null && rolling.IsCompleted) { var got = rolling; rolling = null; Dismiss(got); }
             if (started || Time.unscaledTime < startAt) return;
             started = true;
@@ -782,7 +782,7 @@ namespace HideoutSiege
 
         private static void Dismiss(Task<string> got)
         {
-            if (got.IsFaulted) return;
+            if (!SiegeCompat.PitAnswered(got)) return;
             HashSet<string> still;
             try { still = new HashSet<string>(Teammates(got.Result).Select(t => t.Aid)); }
             catch (Exception) { return; }
@@ -881,12 +881,12 @@ namespace HideoutSiege
             var room = level >= 1 ? SiegeAreas.ShapeHere(SiegeAreas.Barracks) : null;
             if (room == null) yield break;
             var spots = SiegeFurnish.Spots(SiegeAreas.Barracks, room);
-            if (spots.Count == 0) yield break;
+            if (spots.Count == 0 || !SiegeCompat.PitInstalled) yield break;
             List<(string Aid, string Name)> list;
             // PIT's answers fetched off the main thread (each was a stall of tens of milliseconds as the hideout opened).
             var asking = Task.Run(() => RequestHandler.GetJson("/singleplayer/pitfireteam/teammates"));
             while (!asking.IsCompleted) yield return null;
-            if (mine != musters) yield break;
+            if (mine != musters || !SiegeCompat.PitAnswered(asking)) yield break;
             try { list = Teammates(asking.Result); }
             catch (Exception e) { Plugin.Log.LogInfo("[crew] No PIT Fireteams teammates to put in the Barracks: " + (e.GetBaseException().Message)); yield break; }
             asked = new HashSet<string>(list.Select(t => t.Aid));

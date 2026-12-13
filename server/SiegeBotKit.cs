@@ -8,7 +8,7 @@ namespace HideoutSiege.Server;
 /// <summary>
 /// What a siege's attackers carry beyond their own kit. Scavs bring meds: the game's own scav comes with none almost half
 /// the time, and uses what it has when hurt, so a scav's body was rarely worth checking for them. Everyone brings
-/// flashbangs for the rooms they come into, and those above scavs a smoke to cover the way in. Each goes where it fits:
+/// flashbangs for the rooms they come into (smoke only with the ventilation cut: SiegeSmokeKit). Each goes where it fits:
 /// an empty pocket, else a free cell in the rig, else the backpack.
 /// </summary>
 internal static class SiegeBotKit
@@ -16,8 +16,6 @@ internal static class SiegeBotKit
     // Zarya, then the M7290: both one cell.
     private const string Zarya = "5a0c27731526d80618476ac4", M7290 = "619256e5f8af2c1a4e1f5d92";
     private static readonly HashSet<string> Flashes = new() { Zarya, M7290 };
-    private static readonly HashSet<string> Smokes = new() { "617aa4dd8166f034d57de9c5", "5a2a57cfc4a2826c6e06d44a" };
-    private const string M18 = "617aa4dd8166f034d57de9c5";
 
     // A scav's meds, by how likely: bandages and painkillers mostly, now and then a medkit, a tourniquet or a splint.
     private static readonly (string Tpl, int Weight)[] ScavMeds =
@@ -59,9 +57,8 @@ internal static class SiegeBotKit
         // A flashbang for the rooms they clear: most scavs, everyone above them.
         if (!inv.Any(i => Flashes.Contains(i.Template.ToString())) && (!scav || dice.NextDouble() < .6))
             said.Add(Put(items, inv, equipment, dice.NextDouble() < .7 ? Zarya : M7290) ? "flash" : "no room for a flash");
-        // A smoke to cover the way in, for half of those above scavs (the vents cut brings more).
-        if (!scav && !inv.Any(i => Smokes.Contains(i.Template.ToString())) && dice.NextDouble() < .5)
-            said.Add(Put(items, inv, equipment, M18) ? "smoke" : "no room for smoke");
+        // No smoke here: they only bring it to a siege that cuts the ventilation (SiegeSmokeKit), and only throw it then
+        // (the user, 2026-12-13). Given to every siege, SAIN threw it of its own accord.
         Said = role + ": " + (said.Count > 0 ? string.Join(", ", said) : "nothing more");
     }
 

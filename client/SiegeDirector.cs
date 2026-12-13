@@ -213,6 +213,13 @@ namespace HideoutSiege
         private int staged;
         private float nextDoorCheck;
         private readonly List<BotOwner> toWalk = new List<BotOwner>();
+
+        /// <summary>
+        /// Waiting, and not one the siege walks itself (a breacher, or the one with the charge on the camera): his legs
+        /// get no asking to move from anyone.
+        /// </summary>
+        internal static bool HeldStill(BotOwner bot) => bot != null && Waiting.Count > 0 && Waiting.Contains(bot) && !Breachers.Contains(bot)
+            && !(SiegeState.Phase == SiegePhase.Cinematic && Instance != null && Instance.toWalk.Contains(bot));
         private bool breachInProgress, staging;
         private List<Vector3> holding;
         private Vector3 emergencyWay = Vector3.forward;
@@ -348,6 +355,7 @@ namespace HideoutSiege
             if (emergencyDoor != null) emergencyWay = SiegeBreach.ThroughDoor(emergencyDoor);
             SetPhase(SiegePhase.Cinematic);
             var walk = StartCoroutine(WalkToTheDoor());
+            StartCoroutine(KeepOutsideOnCamera());
             yield return SiegeCinematic.Play();
             // The camera's gone (or was skipped): whoever's not where he waits goes back there, out of sight. Skipped before
             // he'd set it, the charge goes on the door by itself.
@@ -371,7 +379,8 @@ namespace HideoutSiege
             string unbuilt = SiegeDecor.UnbuiltNote(), sentries = SiegeGun.StartLine();
             if (sentries != null) unbuilt = unbuilt == null ? sentries : sentries + "  \u00b7  " + unbuilt;
             unbuilt = SiegeGear.WhereItIs(unbuilt);
-            if (unbuilt != null) SiegeState.Notify(unbuilt, 12f);
+            // Only in the log now: the line across the screen as you woke was too much (the user, 2026-12-13).
+            if (unbuilt != null) Plugin.Log.LogInfo("[siege] As you wake: " + unbuilt);
             SiegeBarracks.MusterIn();
             // An upgraded front door holds against a charge for each upgrade: another goes on, and the countdown starts again.
             int holds = HideoutCopy.DoorLevel;
@@ -1502,11 +1511,11 @@ namespace HideoutSiege
 
         // While the front door's shut, any of them inside it goes back to where he waits. So does anyone waiting to come the
         // second way who's got away from where he waits (one waiting in the tunnel turned up in the room beside it).
-        private void KeepOutside()
+        private void KeepOutside(BotOwner walking = null)
         {
             foreach (var bot in Waiting)
             {
-                if (bot == null || bot.IsDead || !waitingAt.TryGetValue(bot, out Vector3 spot)) continue;
+                if (bot == null || bot.IsDead || bot == walking || !waitingAt.TryGetValue(bot, out Vector3 spot)) continue;
                 // Not the one walking down on the camera: he's seen with it.
                 if (!(SiegeState.Phase == SiegePhase.Cinematic && toWalk.Contains(bot))) LightsOffWhileWaiting(bot);
                 if (wayIn.TryGetValue(bot, out Way way) && way == Way.Second)
@@ -1518,9 +1527,77 @@ namespace HideoutSiege
                     }
                     continue;
                 }
-                if (Vector3.Dot(bot.Position - SiegeBreach.Doorway, SiegeBreach.Outward) > -.2f) continue;
+                // In the door itself counts as in: one left standing in its leaf showed through it from inside (a player's
+                // report), and only a body past the middle of it was ever moved.
+                float outFrom = Vector3.Dot(bot.Position - SiegeBreach.Doorway, SiegeBreach.Outward);
+                // Up against it from outside (they wait 4 m or more up the stairs): the one who'd set the charge was found
+                // walked back down into it in the break, his gun showing through it (a player's report). Back, and stopped.
+                if (outFrom > KeptOutPast && outFrom < AgainstTheDoor && Flat(bot.Position - SiegeBreach.Doorway).sqrMagnitude < 3f * 3f)
+                {
+                    Plugin.Log.LogWarning($"[siege] A {bot.Profile.Info.Settings.Role} waiting to come in was up against the front door at {bot.Position:F1} ({outFrom:F2} m out): back to {spot:F1}. {WhatMovesHim(bot)}");
+                    Hold(bot, spot);
+                    continue;
+                }
+                if (outFrom > KeptOutPast)
+                {
+                    // Walked off from where he waits at all (his thinking's stopped, yet the one who'd set the charge walked
+                    // back down to the door every few seconds, 2026-12-13): back, and his legs stopped, before he gets far.
+                    if (!Breachers.Contains(bot) && (bot.Position - spot).sqrMagnitude > WanderedFrom * WanderedFrom
+                        && !(SiegeState.Phase == SiegePhase.Cinematic && toWalk.Contains(bot)))
+                    {
+                        wandered.TryGetValue(bot, out int times);
+                        wandered[bot] = ++times;
+                        if (times == 1 || times % 20 == 0)
+                            Plugin.Log.LogWarning($"[siege] A {bot.Profile.Info.Settings.Role} waiting on the stairs walked off to {bot.Position:F1} ({times} times): back to {spot:F1}. {WhatMovesHim(bot)}");
+                        Hold(bot, spot);
+                    }
+                    continue;
+                }
                 Plugin.Log.LogWarning($"[siege] A {bot.Profile.Info.Settings.Role} waiting to come in was inside the front door at {bot.Position:F1}: back to {spot:F1}.");
                 SiegeMoves.Put(bot, spot);
+            }
+        }
+
+        private readonly Dictionary<BotOwner, int> wandered = new Dictionary<BotOwner, int>();
+
+        // Put back and stopped: no walk asked of his legs, no route left to follow.
+        private static void Hold(BotOwner bot, Vector3 spot)
+        {
+            SiegeMoves.Put(bot, spot);
+            try
+            {
+                bot.Mover?.Stop();
+                var player = bot.GetPlayer;
+                if (player == null) return;
+                player.Move(Vector2.zero);
+                player.EnableSprint(false);
+                player.CharacterController?.SetSteerDirection(Vector3.zero);
+            }
+            catch (Exception) { }
+        }
+
+        // For the log: what state his body's in and what's asking it to move, to find who walks a held attacker about.
+        private static string WhatMovesHim(BotOwner bot)
+        {
+            try
+            {
+                var player = bot.GetPlayer;
+                var layer = bot.Brain?.BaseBrain?.CurLayerInfo;
+                return $"State {player.CurrentStateName}, moving {player.MovementContext?.MovementDirection}, sprinting {player.Physical?.Sprinting}, layer {layer}, hands {player.HandsController?.GetType().Name}.";
+            }
+            catch (Exception e) { return "(couldn't tell what moves him: " + e.Message + ")"; }
+        }
+
+        private const float KeptOutPast = .3f, AgainstTheDoor = 2f;
+
+        // On the camera too, everyone but the one with the charge: one went through the door as it went on (a player's report).
+        private IEnumerator KeepOutsideOnCamera()
+        {
+            while (!finished && SiegeState.Phase == SiegePhase.Cinematic)
+            {
+                try { KeepOutside(toWalk.FirstOrDefault()); }
+                catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't keep them outside on the camera: " + e.Message); }
+                yield return new WaitForSeconds(.5f);
             }
         }
 
@@ -1560,10 +1637,11 @@ namespace HideoutSiege
                 {
                     Player closest = defenders.OrderBy(d => (d.Position - now).sqrMagnitude).First();
                     if (!SiegePush.Active) bot.GoToPoint(closest.Position, false, -1f, false, false);
+                    bool cut = CutOff(now, closest);
                     // Nowhere it can walk from here leads to you. Not when it's a door you've shut that's in the way (nor your
                     // defences, WalledOff): that's blown (CheckDoors), never walked round. Moved round it, an attacker was put on
                     // your side of the door you'd just shut.
-                    else if (CutOff(now, closest) && !WalledOff(now, closest) && !DoorInTheWay(now, closest))
+                    if (SiegePush.Active && cut && !WalledOff(now, closest) && !DoorInTheWay(now, closest))
                     {
                         // Nor when he can walk up to one side of anything of yours (a shutter down, sandbags, steel, a shut door):
                         // he's shut out, and that gets blown or shot down. He used to be put on the nearest floor that joined up
@@ -1575,8 +1653,56 @@ namespace HideoutSiege
                         else if (OntoTheFloor(now, closest, defenders, mask, out Vector3 spot) && !Occupied(spot, bot))
                             SiegeMoves.Unseen(bot, spot, $"going nowhere (no way to you at {closest.Position:F1})");
                     }
+                    // A way through on the floor's map, and still going nowhere: jammed (in a doorway of Hideout Extensions', on the
+                    // way in from the tunnel: one stood a minute and a half in the far room's doorway, 2026-12-13).
+                    else if (!cut && !Waiting.Contains(bot)) Unjam(bot, now, closest.Position);
                 }
             }
+        }
+
+        private readonly Dictionary<BotOwner, int> jams = new Dictionary<BotOwner, int>();
+
+        /// <summary>
+        /// Jammed with a way through on the map: a shut door right there that the map didn't count (blown, as CheckDoors would),
+        /// otherwise a step on along his way to you, where nothing solid's between. Said with what's about, so the next one
+        /// can be told apart.
+        /// </summary>
+        private void Unjam(BotOwner bot, Vector3 now, Vector3 target)
+        {
+            if (!NavMesh.SamplePosition(now, out var here, 1.5f, NavMesh.AllAreas) || !NavMesh.SamplePosition(target, out var there, 1.5f, NavMesh.AllAreas)) return;
+            if (!NavMesh.CalculatePath(here.position, there.position, NavMesh.AllAreas, stuckPath) || stuckPath.corners.Length < 2) return;
+            jams.TryGetValue(bot, out int times);
+            jams[bot] = ++times;
+            string role = bot.Profile?.Info?.Settings?.Role.ToString();
+            string layer;
+            try { layer = bot.Brain?.ActiveLayerName() ?? "none"; } catch (Exception) { layer = "?"; }
+            // The nearest door of the hideout's, shut or not.
+            EFT.Interactive.Door near = null;
+            Vector3 nearCentre = default;
+            float nearest = 3f * 3f;
+            foreach (var (door, centre) in SiegeBreach.InnerDoors())
+            {
+                float d = Flat(centre - now).sqrMagnitude;
+                if (d < nearest && Mathf.Abs(centre.y - now.y) < 2.5f) { nearest = d; near = door; nearCentre = centre; }
+            }
+            string about = near == null ? "no door within 3 m" : $"{near.transform.parent?.name ?? near.name} {near.DoorState} {Mathf.Sqrt(nearest):F1} m off";
+            if (near != null && SiegeBreach.IsShut(near) && !breachInProgress && Time.time >= nextBreach)
+            {
+                Plugin.Log.LogInfo($"[siege] A {role} jammed at {now:F1} against {about}, which the map let him walk through: sending him to breach it.");
+                var hammer = Hammer(attackers.Where(b => b != null && !b.IsDead && !Waiting.Contains(b) && !Breachers.Contains(b)).ToList(), nearCentre);
+                if (hammer != null) { StartCoroutine(HammerDown(null, near, nearCentre, now, hammer)); return; }
+                if (!HaveCharge) { StartCoroutine(ShootDown(null, near, nearCentre, now, bot)); return; }
+                StartCoroutine(BreachInnerDoor(near, nearCentre, bot, now));
+                return;
+            }
+            var corners = stuckPath.corners;
+            int next = 1;
+            while (next < corners.Length - 1 && Flat(corners[next] - now).sqrMagnitude < .3f * .3f) next++;
+            Vector3 step = Vector3.MoveTowards(now, corners[next], 1.2f);
+            step.y = corners[next].y + (now.y - here.position.y);
+            bool moved = !Occupied(step, bot) && SiegeMoves.Step(bot, step, $"jammed, {about}");
+            if (times % 3 == 1)
+                Plugin.Log.LogInfo($"[siege] A {role} jammed at {now:F1} on his way to you ({about}, layer {layer}): {(moved ? $"walked on a step to {step:F1}" : "couldn't be stepped on")} ({times} so far).");
         }
 
         // Floor just outside the front door with nobody on it: straight out first, then to either side and further out. Every
@@ -1810,6 +1936,9 @@ namespace HideoutSiege
                     continue;
                 }
                 var (way, centre, side) = door.Value;
+                // Tagilla, if he's about: his hammer, not a charge.
+                var hammer = Hammer(alive, centre);
+                if (hammer != null) { StartCoroutine(HammerDown(null, way, centre, side, hammer)); return; }
                 var breacher = alive.Where(b => !SiegePush.Sees(b)).OrderBy(b => (b.Position - centre).sqrMagnitude).FirstOrDefault();
                 if (breacher == null) return;
                 // Out of charges: shot down instead.
@@ -1936,6 +2065,8 @@ namespace HideoutSiege
                 // it has to stand.
                 SiegePush.ShutOut(BackFrom(end, end - wall.position));
                 // One who isn't busy with one of you: anyone in sight of you fights you instead.
+                var hammer = Hammer(alive, wall.position);
+                if (hammer != null) { StartCoroutine(HammerDown(wall, null, wall.position, end, hammer)); return; }
                 var breacher = alive.Where(b => !SiegePush.Sees(b)).OrderBy(b => (b.Position - wall.position).sqrMagnitude).FirstOrDefault();
                 if (breacher == null) return;
                 // Out of charges: shot down instead.
@@ -1982,18 +2113,24 @@ namespace HideoutSiege
             Breachers.Add(bot);
             var takingUp = StartCoroutine(TakeUpTheCharge(bot));
             var (stand, at, way) = SiegeDecor.ChargeOn(wall, side);
+            past = wall;
+            pastWay = way;
             stand = NavMesh.SamplePosition(stand, out var hit, 1.5f, NavMesh.AllAreas) ? hit.position : bot.Position;
             SiegePush.Order(bot, stand);
             // The rest gather back from it, not on the spot he has to stand on.
             SiegePush.Rally = BackFrom(stand, way);
-            float giveUp = Time.time + BreachWalkSeconds, nextOrder = 0f;
+            float giveUp = Time.time + WalkSeconds(bot, stand), nextOrder = 0f;
             var walk = new Approach(bot, stand);
             while (Time.time < giveUp && bot != null && !bot.IsDead && wall != null && wall.gameObject.activeInHierarchy && (bot.Position - stand).sqrMagnitude > .3f * .3f)
             {
-                if (SawYou(bot)) { StopCoroutine(takingUp); JobOff(bot); yield break; }
+                if (SawYouPast(bot)) { StopCoroutine(takingUp); JobOff(bot); yield break; }
                 // Stopped short of it and getting no nearer (an open door's leaf, or one of them, in the way): near enough, on
                 // its side, he sets it from there.
-                if (walk.Stalled() && NearEnough(bot, stand, wall.position, way)) break;
+                if (walk.Stalled())
+                {
+                    if (NearEnough(bot, stand, wall.position, way)) break;
+                    walk.Nudge();
+                }
                 if (Time.time >= nextOrder) { nextOrder = Time.time + 1f; SiegePush.Route(bot, stand); }
                 bot.Mover.SetTargetMoveSpeed(1f);
                 bot.Steering.LookToMovingDirection();
@@ -2008,7 +2145,7 @@ namespace HideoutSiege
             {
                 StopCoroutine(takingUp);
                 CouldntGetThere(bot, SiegeDecor.Kind(wall), stand);
-                if (!finished && !SawYou(bot) && bot != null && !bot.IsDead && (bot.Position - at).sqrMagnitude < ShootFromAnywhere * ShootFromAnywhere && ClearShot(bot, at, wall, null))
+                if (!finished && !SawYouPast(bot) && bot != null && !bot.IsDead && (bot.Position - at).sqrMagnitude < ShootFromAnywhere * ShootFromAnywhere && ClearShot(bot, at, wall, null))
                 {
                     Plugin.Log.LogInfo($"[siege] He can't get to it to set a charge, but has a shot at it: shooting it down instead.");
                     StartCoroutine(ShootDown(wall, null, wall.position, side, bot));
@@ -2020,15 +2157,15 @@ namespace HideoutSiege
             Face(bot, -way);
             yield return takingUp;
             if (!Setting(bot)) { BreachStopped(bot, false); yield break; }
-            if (SawYou(bot)) { JobOff(bot); yield break; }
+            if (SawYouPast(bot)) { JobOff(bot); yield break; }
             // Only now, with him at it and kneeling.
             SiegeState.Announce(Loc.K("banner.breachingDefences"), 3f);
             SiegeMarkers.Breach(at, Loc.K(SiegeDecor.KindKey(wall)));
             Kneel(bot);
             float setBy = Time.time + .3f + PlantSeconds;
-            while (Time.time < setBy && Setting(bot) && !SawYou(bot)) yield return null;
+            while (Time.time < setBy && Setting(bot) && !SawYouPast(bot)) yield return null;
             if (!Setting(bot)) { BreachStopped(bot, true); yield break; }
-            if (SawYou(bot)) { JobOff(bot); yield break; }
+            if (SawYouPast(bot)) { JobOff(bot); yield break; }
             // The charge in his hand goes on the wall, its lamp blinking down to the blast: from here it goes off whatever happens to him.
             SiegeBreach.StopCarrying();
             Net.SendCarry("");
@@ -2067,7 +2204,7 @@ namespace HideoutSiege
             EndBreach(bot);
             // It held: the same one takes up another charge and goes again, if he's alive and none of you has seen him. If
             // he's not, someone's sent later (CheckDefences), and the shutter's count carries on.
-            if (holding && !finished && bot != null && !bot.IsDead && !SawYou(bot) && !SiegeShutters.IsOpen(wall))
+            if (holding && !finished && bot != null && !bot.IsDead && !SawYouPast(bot) && !SiegeShutters.IsOpen(wall))
             {
                 Plugin.Log.LogInfo($"[siege] Your shutter at {wall.position:F1} held: the same one goes again{(HaveCharge ? "" : ", out of charges, with his gun")}.");
                 StartCoroutine(HaveCharge ? BreachDefence(wall, bot, side) : ShootDown(wall, null, wall.position, side, bot));
@@ -2088,12 +2225,16 @@ namespace HideoutSiege
 
             SiegePush.Order(bot, stand);
             SiegePush.Rally = BackFrom(stand, toBot);
-            float giveUp = Time.time + BreachWalkSeconds, nextOrder = 0f;
+            float giveUp = Time.time + WalkSeconds(bot, stand), nextOrder = 0f;
             var walk = new Approach(bot, stand);
             while (Time.time < giveUp && bot != null && !bot.IsDead && SiegeBreach.IsShut(door) && (bot.Position - stand).sqrMagnitude > .25f)
             {
                 if (SawYou(bot)) { StopCoroutine(takingUp); JobOff(bot); yield break; }
-                if (walk.Stalled() && NearEnough(bot, stand, centre, toBot)) break;
+                if (walk.Stalled())
+                {
+                    if (NearEnough(bot, stand, centre, toBot)) break;
+                    walk.Nudge();
+                }
                 if (Time.time >= nextOrder) { nextOrder = Time.time + 1f; SiegePush.Route(bot, stand); }
                 bot.Mover.SetTargetMoveSpeed(1f);
                 bot.Steering.LookToMovingDirection();
@@ -2183,6 +2324,15 @@ namespace HideoutSiege
         // On his way to breach, or setting it, and one of you's in sight: the job's off, and he fights you.
         private static bool SawYou(BotOwner bot) => bot != null && !bot.IsDead && SiegePush.Sees(bot);
 
+        // The same, going for one of your defences: only a clear line to one of you counts. The game's own sight sees through
+        // a shutter (and the other defences), so each one sent to blow a shutter saw you through it and fought you instead,
+        // and it stood for minutes (a player's report).
+        private static bool SawYouPast(BotOwner bot) => bot != null && !bot.IsDead && SiegePush.Sees(bot, false, past, pastWay);
+
+        // The shutter (or other defence) the one going for it is to blow, and which way it faces: not seen through.
+        private static Transform past;
+        private static Vector3 pastWay;
+
         private void JobOff(BotOwner bot)
         {
             Plugin.Log.LogInfo($"[siege] The {bot?.Profile?.Info?.Settings?.Role} going to breach has one of you in sight: fighting instead.");
@@ -2244,6 +2394,30 @@ namespace HideoutSiege
                 if (left < best - .15f) { best = left; since = Time.time; return false; }
                 return Time.time - since > StallSeconds;
             }
+
+            private float nextNudge;
+            private int nudges;
+
+            /// <summary>
+            /// Jammed on his way (a wide doorway of Hideout Extensions', the lot of them in one spot): walked on by hand a
+            /// step along his route, only where nothing solid's in between. Never further: moving him the whole way once he'd
+            /// missed it twice put one in a room shut off by its door and shutters (2026-12-13).
+            /// </summary>
+            internal void Nudge()
+            {
+                if (bot == null || bot.IsDead || Time.time < nextNudge) return;
+                nextNudge = Time.time + 1f;
+                var path = new NavMeshPath();
+                if (!NavMesh.SamplePosition(bot.Position, out var here, 1.5f, NavMesh.AllAreas) || !NavMesh.CalculatePath(here.position, to, NavMesh.AllAreas, path) || path.corners.Length < 2) return;
+                // Past the corner he's at, if he's on it.
+                int next = 1;
+                while (next < path.corners.Length - 1 && Flat(path.corners[next] - bot.Position).sqrMagnitude < .3f * .3f) next++;
+                Vector3 step = Vector3.MoveTowards(bot.Position, path.corners[next], 1.2f);
+                step.y = path.corners[next].y + (bot.Position.y - here.position.y);
+                if (SiegeMoves.Step(bot, step, "jammed on his way to breach") && ++nudges % 5 == 1)
+                    Plugin.Log.LogInfo($"[siege] A breacher jammed at {bot.Position:F1} on his way to {to:F1}: walked on a step by hand ({nudges} so far).");
+                since = Time.time - StallSeconds + 1f;
+            }
         }
 
         // Where the rest wait while one's at a breach: back from his spot on their side, so they aren't stood where he has to be.
@@ -2257,9 +2431,18 @@ namespace HideoutSiege
             return spot;
         }
 
+        // Who didn't get to a breach, and how many times in a row: the same one was sent again and again, stuck at the same spot
+        // each time, for a minute and a half (a player's report). The second time, he's moved there where none of you can see.
+        private readonly Dictionary<BotOwner, int> missed = new Dictionary<BotOwner, int>();
+
         private void CouldntGetThere(BotOwner bot, string what, Vector3 stand)
         {
             Plugin.Log.LogInfo($"[siege] The {bot?.Profile?.Info?.Settings?.Role} going to breach {what} didn't get to {stand:F1} (he's at {bot?.Position:F1}): no charge, someone else tries.");
+            if (bot != null && !bot.IsDead)
+            {
+                missed.TryGetValue(bot, out int times);
+                missed[bot] = ++times;
+            }
             nextBreach = Time.time + BreachAgainAfter;
             EndBreach(bot);
         }

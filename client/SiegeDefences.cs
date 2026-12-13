@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -139,17 +140,60 @@ namespace HideoutSiege
                 SiegeState.Notify(Loc.T("notice.fed"));
                 return;
             }
-            if (Healing[level] >= 1f) health.RestoreFullHealth();
-            else
+            Plugin.Instance.StartCoroutine(Heal(health, Healing[level]));
+        }
+
+        // Healing takes half what's left of the break (a player's word, 2026-12-13: it was all at once): broken parts mended
+        // and what's wrong with you (bleeding, fractures, and the whole body's: pain, tremor, a contusion) gone at the start,
+        // then health back a little at a time. A wave that starts first ends it where it's got to.
+        private static IEnumerator Heal(EFT.HealthSystem.ActiveHealthController health, float share)
+        {
+            float left = SiegeState.CountdownUntil - Time.time;
+            float takes = Mathf.Clamp(left * .5f, MinHeal, MaxHeal);
+            var parts = new List<EBodyPart>();
+            var want = new Dictionary<EBodyPart, float>();
+            try
+            {
                 foreach (EBodyPart part in Enum.GetValues(typeof(EBodyPart)))
                 {
                     if (part == EBodyPart.Common) continue;
-                    health.RestoreBodyPart(part, 0f);
+                    if (health.GetBodyPartHealth(part).AtMinimum) health.RestoreBodyPart(part, 0f);
                     health.RemoveNegativeEffects(part);
-                    health.ChangeHealth(part, health.GetBodyPartHealth(part).Maximum * Healing[level], default);
+                    var now = health.GetBodyPartHealth(part);
+                    float target = Mathf.Max(now.Current, now.Maximum * share);
+                    if (target > now.Current + .01f) { parts.Add(part); want[part] = target; }
                 }
+                health.RemoveNegativeEffects(EBodyPart.Common);
+            }
+            catch (Exception e) { Plugin.Log.LogWarning("[siege] The Medstation couldn't mend you: " + e.Message); }
+            Plugin.Log.LogInfo($"[siege] The Medstation: {parts.Count} parts to heal over {takes:F0} s.");
+            SiegeState.Notify(Loc.T("notice.patching", Mathf.CeilToInt(takes)), 3f);
+            float started = Time.time, done = 0f;
+            while (done < 1f)
+            {
+                yield return new WaitForSeconds(.5f);
+                if (health == null || !health.IsAlive) yield break;
+                bool fighting = SiegeState.Phase != SiegePhase.Prep && SiegeState.Phase != SiegePhase.Intermission;
+                float now = fighting ? 1f : Mathf.Clamp01((Time.time - started) / takes);
+                try
+                {
+                    foreach (var part in parts)
+                    {
+                        var hp = health.GetBodyPartHealth(part);
+                        if (hp.AtMinimum) continue;
+                        // Where this part should be by now, from where it started toward where it's going.
+                        float should = Mathf.Lerp(hp.Current, want[part], (now - done) / Mathf.Max(.001f, 1f - done));
+                        if (should > hp.Current + .01f) health.ChangeHealth(part, should - hp.Current, default);
+                    }
+                }
+                catch (Exception e) { Plugin.Log.LogWarning("[siege] The Medstation's healing stopped: " + e.Message); yield break; }
+                done = now;
+                if (fighting) { Plugin.Log.LogInfo("[siege] The Medstation's healing cut short by the wave."); yield break; }
+            }
             SiegeState.Notify(Loc.T("notice.patched"));
         }
+
+        private const float MinHeal = 8f, MaxHeal = 60f;
 
         internal static void Reset() => lastUsed.Clear();
     }
@@ -211,6 +255,9 @@ namespace HideoutSiege
 
         /// <summary>How far it shoots, with the Security station's overhaul or without.</summary>
         internal static float Range(bool overhauled) => overhauled ? OverhauledRange : PlainRange;
+
+        /// <summary>One of the siege's own sentries (not some other mod's emplacement).</summary>
+        internal static bool IsSentry(StationaryWeapon gun) => gun.Id != null && gun.Id.StartsWith(Id, StringComparison.Ordinal);
 
         /// <summary>How far each way from the way it faces its tripod turns. The turret and the arc drawn in the hideout both use this.</summary>
         // The NSV's own mount only lets a gunner swing it about 20 degrees; the sentry turns its gun itself, so it covers far
@@ -519,6 +566,7 @@ namespace HideoutSiege
             if (facing.sqrMagnitude > .001f && wanted.sqrMagnitude > .001f)
                 root.transform.rotation = Quaternion.FromToRotation(facing.normalized, wanted.normalized) * root.transform.rotation;
             root.transform.position = where + Vector3.up * OriginAboveFloor;
+            Ground(root, gun, where.y, $"Sentry {number + 1}");
 
             slots.TryGetValue(number, out var slot);
             var rounds = slot != null ? slot.Rounds : new List<Rounds>();
@@ -531,6 +579,29 @@ namespace HideoutSiege
             Plugin.Log.LogInfo($"[siege] Sentry {number + 1} at {where:F2}, facing {wanted.normalized:F2}, operator at {gun.OperatorPosition:F2}, {item.GetCurrentMagazine()?.Count} rounds on its belt.");
             try { SiegeTurret.Attach(number, root, gun, aimAt, rounds.Where(r => r.Count > 0).GroupBy(r => r.Template).ToDictionary(g => g.Key, g => g.Sum(r => r.Count)), slot?.Placer); }
             catch (Exception e) { Plugin.Log.LogWarning($"[siege] Sentry {number + 1} can't mind its corner by itself: " + e); }
+        }
+
+        // Its feet on the floor: the lowest of its tripod's meshes (everything but the gun itself, which rests tipped up) is
+        // brought down or up to the floor. A set height for the model's middle had it standing in the air (2026-12-13).
+        private static void Ground(GameObject root, StationaryWeapon gun, float floor, string what)
+        {
+            try
+            {
+                float lowest = float.MaxValue;
+                foreach (var r in root.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (r == null || !r.enabled || r is ParticleSystemRenderer || r is LineRenderer) continue;
+                    if (gun.WeaponTransform != null && r.transform.IsChildOf(gun.WeaponTransform)) continue;
+                    lowest = Mathf.Min(lowest, r.bounds.min.y);
+                }
+                if (lowest == float.MaxValue) return;
+                float shift = floor - lowest;
+                if (Mathf.Abs(shift) < .01f) return;
+                if (Mathf.Abs(shift) > .8f) { Plugin.Log.LogWarning($"[siege] {what}: its feet {-shift:F2} m off the floor, too far to trust: left as it is."); return; }
+                root.transform.position += Vector3.up * shift;
+                Plugin.Log.LogInfo($"[siege] {what}: its feet were {-shift:F2} m off the floor: put down on it.");
+            }
+            catch (Exception e) { Plugin.Log.LogWarning($"[siege] {what}: couldn't find its feet: " + e.Message); }
         }
 
         // The gun with a belt for whoever takes it over by hand: full if it has anything in its case, empty if it hasn't.
@@ -724,6 +795,20 @@ namespace HideoutSiege
             if (!SiegeLauncher.InSiege || __instance.MovementContext.PickupAction != null) return;
             if (Time.realtimeSinceStartup - __instance._enterTime < __instance._timeForPikupAnimation + Overrun) return;
             if (__instance.MovementContext.CurrentState == __instance) __instance.MovementContext.ExitOverridenState();
+        }
+    }
+
+    // The sentries mind themselves: nobody takes one over by hand (the user, 2026-12-13). The game hides the emplacement while
+    // someone's on it and shows it again as they leave, which is how one was seen to vanish.
+    [HarmonyLib.HarmonyPatch(typeof(InteractionContextHelper), nameof(InteractionContextHelper.GetAvailableActions), new[] { typeof(GamePlayerOwner), typeof(StationaryWeapon) })]
+    internal static class SentryNoOperatePatch
+    {
+        [HarmonyLib.HarmonyPrefix]
+        private static bool Prefix(StationaryWeapon stationaryWeapon, ref AvailableInteractionState __result)
+        {
+            if (!SiegeLauncher.InSiege || stationaryWeapon == null || !SiegeGun.IsSentry(stationaryWeapon)) return true;
+            __result = null;
+            return false;
         }
     }
 

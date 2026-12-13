@@ -160,6 +160,8 @@ namespace HideoutSiege
             SiegeBreach.Reset();
             SiegeEntries.Reset();
             SiegeNoGo.Reset();
+            SiegeBodies.Reset();
+            SiegeShotGuard.Reset();
             SiegeGear.Reset();
             SiegeDefences.Reset();
             SiegeSounds.Hush(false);

@@ -13,7 +13,7 @@ namespace HideoutSiege
     /// An automated sentry minds its corner by itself while nobody's on it. It swings to the nearest attacker it can see inside
     /// its arc (the way it faces, as far each side as its tripod turns), takes a moment to settle, and fires short bursts of
     /// the 7.62x54R rounds in the box in its case, with no more once they're gone; it won't fire with a defender in the way.
-    /// Anyone can still take it over with Operate. The host's guns do the shooting; everyone else hears the bursts and sees the
+    /// Nobody takes it over by hand (no Operate in a siege). The host's guns do the shooting; everyone else hears the bursts and sees the
     /// flashes and tracers. There can be several, each numbered in the order they were placed.
     /// </summary>
     internal sealed class SiegeTurret : MonoBehaviour
@@ -56,7 +56,7 @@ namespace HideoutSiege
         private int seen, tooFar, outOfArc, blocked, covered;
         private AudioSource sound;
         private Light flash;
-        private float flashUntil;
+        private float flashUntil, nextShown;
 
         // Rounds left in its case, kept as it fires: asked every frame it has someone in its sights.
         private int left;
@@ -149,6 +149,7 @@ namespace HideoutSiege
         private void Update()
         {
             if (flash.enabled && Time.time >= flashUntil) flash.enabled = false;
+            if (Time.time >= nextShown) { nextShown = Time.time + 1f; KeepShown(); }
             if (Net.IsClient || gun == null) return;
             // It runs on the hideout's power: with that cut, it's only a gun someone has to work.
             if (gun.Locked || SiegeState.Phase != SiegePhase.Fighting || SiegeCinematic.Active || !SiegePower.Has(SiegePower.Gun))
@@ -178,6 +179,19 @@ namespace HideoutSiege
             }
             if (--burstLeft > 0) nextShot = Time.time + ShotGap;
             else { burstLeft = Burst; nextShot = Time.time + BurstPause; }
+        }
+
+        // The game hides the emplacement's meshes while someone's on it; nobody is now, so whatever hid them, they come back.
+        private void KeepShown()
+        {
+            if (gun == null || gun.Locked || gun._gameObjectsWithRenderers == null) return;
+            foreach (var part in gun._gameObjectsWithRenderers)
+                if (part != null && !part.activeSelf)
+                {
+                    Plugin.Log.LogWarning($"[siege] Sentry {index + 1} had been hidden ({part.name} off): shown again.");
+                    try { gun.Show(); } catch (System.Exception e) { Plugin.Log.LogWarning($"[siege] Sentry {index + 1} couldn't be shown: " + e.Message); }
+                    return;
+                }
         }
 
         // The direction as near to this as its arc and its up and down allow.
@@ -330,7 +344,9 @@ namespace HideoutSiege
             float pitch = Mathf.Asin(Mathf.Clamp(aim.normalized.y, -1f, 1f)) * Mathf.Rad2Deg;
             Vector3 right = Vector3.Cross(Vector3.up, restAim);
             Quaternion turn = Quaternion.AngleAxis(yaw, Vector3.up) * Quaternion.AngleAxis(-pitch, right);
-            try { gun.ManualUpdate(pivot + turn * (restPosition - pivot), turn * restRotation); }
+            // Each round kicks it back a little, and it settles again at once: you see it fire.
+            float kick = Mathf.Clamp01(1f - (Time.time - lastKick) / KickFor) * KickBack;
+            try { gun.ManualUpdate(pivot + turn * (restPosition - pivot) - aim.normalized * kick, turn * restRotation); }
             catch (System.Exception e) { Plugin.Log.LogWarning($"[siege] Sentry {index + 1} couldn't turn: " + e.Message); enabled = false; }
         }
 
@@ -396,39 +412,54 @@ namespace HideoutSiege
             return null;
         }
 
-        // What everyone sees and hears of a round: the bang, the flash, and a tracer to where it hit.
+        private const float KickBack = .035f, KickFor = .07f;
+        private float lastKick = -100f;
+
+        // What everyone sees and hears of a round: the bang, the flash at the barrel, the kick, and a tracer to where it hit.
+        // The tracer was a hair-thin line for 70 ms, and nothing showed at the barrel but a light: players heard it fire
+        // and saw nothing (2026-12-13).
         private void Show(Vector3 from, Vector3 way)
         {
             var clip = SiegeSounds.Clip("turret");
             if (clip != null) sound.PlayOneShot(clip, Plugin.Volume.Value);
             flash.transform.position = from + way * .2f;
             flash.enabled = true;
-            flashUntil = Time.time + .045f;
+            flashUntil = Time.time + .05f;
+            lastKick = Time.time;
             int mask = LayersMaskController.HighPolyWithTerrainMask;
             Vector3 end = Physics.Raycast(from, way, out var hit, Range * 1.5f, mask, QueryTriggerInteraction.Ignore) ? hit.point : from + way * Range;
-            StartCoroutine(Tracer(from + way * .3f, end));
+            StartCoroutine(Streak(from + way * .05f, end, .045f, .006f, .12f, new Color(1f, .8f, .45f)));
+            StartCoroutine(Streak(from, from + way * Random.Range(.3f, .45f), Random.Range(.14f, .2f), .02f, .045f, new Color(1f, .7f, .35f)));
         }
 
         private static Material tracerLook;
 
-        private static IEnumerator Tracer(Vector3 from, Vector3 to)
+        // A glowing line that fades: the tracer, or (short and wide) the flame at the barrel.
+        private static IEnumerator Streak(Vector3 from, Vector3 to, float startWidth, float endWidth, float lasts, Color colour)
         {
             var go = new GameObject(SiegeLights.OwnLight + " tracer");
             var line = go.AddComponent<LineRenderer>();
-            if (tracerLook == null) tracerLook = new Material(Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color"));
+            if (tracerLook == null)
+                tracerLook = new Material(Shader.Find("Legacy Shaders/Particles/Additive") ?? Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color")) { name = "Hideout Siege tracer" };
             line.sharedMaterial = tracerLook;
             line.positionCount = 2;
             line.SetPosition(0, from);
             line.SetPosition(1, to);
-            line.widthMultiplier = .025f;
+            line.startWidth = startWidth;
+            line.endWidth = endWidth;
+            line.numCapVertices = 2;
             line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            for (float t = 0f; t < .07f; t += Time.deltaTime)
+            line.receiveShadows = false;
+            for (float t = 0f; t < lasts && go != null; t += Time.deltaTime)
             {
-                var c = new Color(1f, .85f, .5f, 1f - t / .07f);
-                line.startColor = line.endColor = c;
+                var c = colour;
+                c.a = 1f - t / lasts;
+                line.startColor = c;
+                c.a *= .6f;
+                line.endColor = c;
                 yield return null;
             }
-            Destroy(go);
+            if (go != null) Destroy(go);
         }
 
         /// <summary>On another player's game: the host's gun with this number fired a burst along this line.</summary>

@@ -166,13 +166,16 @@ public sealed class SiegeStolen(ICloner cloner, ItemHelper itemHelper, SPTarkov.
         if (instance is null || __result?.Inventory?.Items is null) return;
         string owner = SiegeOwners.Of(SiegeOwners.SiegeOf(sessionId.ToString()));
         bool siege = string.Equals(botGenerationDetails.Location, SiegeIds.LocationId, StringComparison.OrdinalIgnoreCase) || inSiege.ContainsKey(sessionId.ToString());
-        if (!siege || SiegePlayModes.IsPractice(owner)) return;
+        if (!siege) return;
+        // Practice changes what's lost, not how they fight: their kit (smoke, flashbangs, meds, gas) comes all the same; a
+        // practice siege's attackers threw no smoke at all (2026-12-13). The building materials only in a real one.
+        bool practice = SiegePlayModes.IsPractice(owner);
         string role = botGenerationDetails.Role ?? "";
         if (role.StartsWith("boss", StringComparison.OrdinalIgnoreCase) || role.StartsWith("follower", StringComparison.OrdinalIgnoreCase)) return;
         // The map's own snipers (and the like) are made for a siege too, and never come in: a gun given one was never seen.
         if (role.Equals("marksman", StringComparison.OrdinalIgnoreCase) || role.StartsWith("sectant", StringComparison.OrdinalIgnoreCase)
             || role.StartsWith("infected", StringComparison.OrdinalIgnoreCase) || role.StartsWith("shooterBTR", StringComparison.OrdinalIgnoreCase)) return;
-        try { instance.Materials(__result); }
+        try { if (!practice) instance.Materials(__result); }
         catch (Exception e) { instance.Warn("Hideout Last Stand: couldn't give a bot building materials: " + e.Message); }
         // Manimal's CS Gas installed: they bring gas, and masks to come in through it.
         try { if (gassing.ContainsKey(sessionId.ToString()) && SiegeGas.Installed(instance.items)) { SiegeGas.Equip(instance.items, instance.presets, instance.dice, __result, role); instance.Log("Hideout Last Stand: gas kit for a " + SiegeGas.Said + "."); } }
@@ -185,7 +188,7 @@ public sealed class SiegeStolen(ICloner cloner, ItemHelper itemHelper, SPTarkov.
         catch (Exception e) { instance.Warn("Hideout Last Stand: couldn't give a bot its kit: " + e.Message); }
         // Only to one the siege will send, once its game has said who that is: the game's own spare bots are made in the same
         // batch (the location's marksmen and scavs first), and a gun given to one of them was never seen.
-        if (!Expected(sessionId.ToString(), botGenerationDetails)) return;
+        if (practice || !Expected(sessionId.ToString(), botGenerationDetails)) return;
         // Claimed before it's given: bots made at once could each take a gun otherwise.
         if (!inSiege.TryUpdate(sessionId.ToString(), true, false)) return;
         try { instance.Give(owner, sessionId.ToString(), __result); }
