@@ -57,6 +57,8 @@ public static class SiegeProjects
         MilitaryBoard = "5d0376a486f7747d8050965c", Rechargeable = "590a358486f77429692b2790";
 
     public const string Door = "door", Security = "security", Repair = "repair";
+    // What "Repair everything" repairs: every kind of damage there is.
+    public const string Everything = "all";
 
     // The Security station's unlocks: what each level of it lets you build for the siege. They're the siege's own, not
     // the game's Security levels. "After" is one that has to be built first.
@@ -99,6 +101,9 @@ public static class SiegeProjects
             0, [(Nails, 2), (Screws, 1), (Tape, 1)], 1800) { Place = Repair, Repairs = "wall" },
         new("6a5e6e1e00000000000f0003", "Rebuild your defences", "What they blew up: until it's rebuilt, it isn't there.",
             0, [(Nails, 1), (Bolts, 1)], 1200) { Place = Repair, Repairs = "defence" },
+        // The rest together, for what's broken (Surveillance offers it, beside the Security station's): as long as the longest.
+        new("6a5e6e1e00000000000f0004", "Repair everything", "Everything a siege broke, in one go: the front door, the walls they came through and the defences they blew up.",
+            0, [], 1800) { Place = Repair, Repairs = Everything },
     ];
 
     public static IEnumerable<DoorUpgrade> All => DoorUpgrades.All.Concat(Unlocks).Concat(Repairs);
@@ -107,10 +112,16 @@ public static class SiegeProjects
 
     public static bool Has(PmcData pmc, string id) => Unlocks.FirstOrDefault(u => u.Id == id) is { } u && DoorUpgrades.Built(pmc, u);
 
-    /// <summary>A repair's cost: the base, once for each thing broken (a door or a wall is one), at most 6 times.</summary>
+    /// <summary>
+    /// A repair's cost: the base, once for each thing broken (a door or a wall is one), at most 6 times. Repairing everything
+    /// costs what the others would for what's broken, added together.
+    /// </summary>
     public static (string Template, int Count)[] Cost(DoorUpgrade project, List<SiegeDamage> damage)
     {
         if (project.Repairs is null) return project.Cost;
+        if (project.Repairs == Everything)
+            return Repairs.Where(r => r.Repairs != Everything && damage.Any(d => d.Kind == r.Repairs)).SelectMany(r => Cost(r, damage))
+                .GroupBy(c => c.Template).Select(g => (g.Key, g.Sum(c => c.Count))).ToArray();
         int times = Math.Clamp(damage.Count(d => d.Kind == project.Repairs), 1, 6);
         return project.Cost.Select(c => (c.Template, c.Count * times)).ToArray();
     }
@@ -120,7 +131,15 @@ public static class SiegeProjects
     {
         if (project.Soon) return SiegeLang.In(language, "locked.soon");
         if (project.Place == Door) return DoorUpgrades.Locked(pmc, project, language);
-        if (project.Repairs is not null) return damage.Any(d => d.Kind == project.Repairs) ? null : SiegeLang.In(language, "locked.nothingToRepair");
+        if (project.Repairs is not null)
+        {
+            bool everything = project.Repairs == Everything;
+            if (!damage.Any(d => everything || d.Kind == project.Repairs)) return SiegeLang.In(language, "locked.nothingToRepair");
+            // Not paid for twice: everything while one of the rest is under way, or one of them while everything is.
+            if (Repairs.Any(r => r != project && (everything || r.Repairs == Everything) && DoorUpgrades.Progress(pmc, r) != null && !DoorUpgrades.Built(pmc, r)))
+                return SiegeLang.In(language, "locked.repairing");
+            return null;
+        }
         if (project.After is { } after && !DoorUpgrades.Built(pmc, Unlocks.First(u => u.Id == after)))
             return SiegeLang.In(language, "locked.after", Unlocks.First(u => u.Id == after).NameIn(language).ToLowerInvariant());
         if (project.Room is { } room && SiegeRooms.Present && !SiegeRooms.Built(pmc, room))
@@ -140,7 +159,7 @@ public static class SiegeProjects
         foreach (var repair in Repairs)
         {
             if (!DoorUpgrades.Built(pmc, repair)) continue;
-            damage.RemoveAll(d => d.Kind == repair.Repairs);
+            damage.RemoveAll(d => repair.Repairs == Everything || d.Kind == repair.Repairs);
             pmc.Hideout!.Improvements!.Remove(repair.Key);
             changed = true;
         }

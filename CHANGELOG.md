@@ -18,6 +18,8 @@ Same requirements as 1.0.1. Update the server mod as well as the plugin.
 - **The cultist room off the stairs is out of bounds**, like the area past its gate, where the attackers wait.
 - **Attackers carry their kit in a practice too** (meds and flashbangs, and smoke or gas with the ventilation event). A practice still risks nothing of yours.
 - **No message on screen as you wake up from the couch.** The block of white text (your gear on the racks, your sentries' rounds, what's not rebuilt) is gone.
+- **Repair everything from the Surveillance area.** With something broken, Surveillance's screen in the overview has **Repair all**: everything a siege broke in one go, costing what the separate repairs would together. What it takes shows as any area's requirements do (what you have of each, and the item's menu to look for it on the flea market), and it's handed over and timed like any upgrade. The area's description says what's broken. The Security station offers it too, when more than one kind of thing is broken. Each repair is still offered on its own at the Security station and where it was broken. A repair under way shows at Surveillance with its time left, and only one runs at a time, so nothing's paid for twice.
+- **Silence until the cinematic's over.** Nothing is heard from the raid's loading screen until the opening camera and the wake-up are done, the camera's static included. The alarm's going as the sound comes back.
 
 ### Fixed
 
@@ -32,6 +34,9 @@ Same requirements as 1.0.1. Update the server mod as well as the plugin.
 - **Bodies were drawn in pieces, or a dead teammate's gun hung in the air with no body under it**, with **Bodies out of sight not drawn** on. Bodies themselves are always drawn now; only what's dropped is hidden out of sight.
 - **Without PIT Fireteams (or with its client but not its server mod), the server's log filled with "Unhandled" errors**, one every few seconds in the hideout. The siege only asks PIT about your teammates when PIT is there to answer.
 - **Attackers sent to breach gave up on the way** after a set 15 seconds, however far they had to walk. The time now depends on the length of the walk.
+- **Attackers waiting on the stairs clicked and fiddled with their guns until they came in.** Their gun lights were turned off while they waited, and SAIN turned them straight back on, twice a second. They stay off now.
+- **A break between waves could be skipped altogether.** Going out of the front door during a break brings the next wave early. If you were already out when the break began (gone up the stairs after the last of the wave), the next wave came at once. It only counts once you've been back in now.
+- **The sound could come back before the opening camera** when placing the first wave took longer than usual.
 
 ## 1.0.1 (12 December 2026)
 

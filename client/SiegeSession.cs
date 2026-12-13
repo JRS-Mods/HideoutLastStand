@@ -62,6 +62,9 @@ namespace HideoutSiege
         private static System.Collections.IEnumerator StopWaitingInTheDark()
         {
             yield return new WaitForSeconds(30f);
+            // Not where the siege is run from: placing the first wave can take longer than that, and the sound came back
+            // before the camera. Its own end (or the raid's) brings the sound back.
+            while (SiegeState.Phase == SiegePhase.None && SiegeDirector.Instance != null && SiegeLauncher.InSiege) yield return new WaitForSeconds(1f);
             if (SiegeState.Phase != SiegePhase.None) yield break;
             SiegeHud.Black = 0f;
             SiegeSounds.Hush(false);

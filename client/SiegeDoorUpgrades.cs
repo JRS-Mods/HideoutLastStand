@@ -85,7 +85,13 @@ namespace HideoutSiege
 
         private static bool Fetch()
         {
-            try { reply = JsonConvert.DeserializeObject<Reply>(RequestHandler.PostJson(SiegeIds.RouteProjects, SiegeBackend.Hello)) ?? new Reply(); fetchedAt = Time.unscaledTime; return true; }
+            try
+            {
+                reply = JsonConvert.DeserializeObject<Reply>(RequestHandler.PostJson(SiegeIds.RouteProjects, SiegeBackend.Hello)) ?? new Reply();
+                fetchedAt = Time.unscaledTime;
+                if (Singleton<GameWorld>.Instantiated && Singleton<GameWorld>.Instance is HideoutGameWorld) SiegeRepairs.Refresh(reply.Upgrades, reply.Damage);
+                return true;
+            }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't ask what you've built for the siege: " + e.Message); reply = new Reply(); return false; }
         }
 
@@ -140,6 +146,8 @@ namespace HideoutSiege
                 refetchAt = Time.unscaledTime;
                 nextSettle = Time.unscaledTime + 10f;
             }
+            // One started from the Surveillance area's screen: the prompts here are told too.
+            if (refetchAt <= 0f && zones.Count > 0 && SiegeRepairs.Tick()) refetchAt = Time.unscaledTime + 2f;
             if (refetchAt > 0f && Time.unscaledTime >= refetchAt) { refetchAt = 0f; Fetch(); SiegeScars.Show(reply.Damage); }
             // Some had no floor under them yet (the hideout's still loading its colliders as you come in): again, until they do.
             else if (SiegeScars.Missing) SiegeScars.Show(reply.Damage, true);
@@ -258,8 +266,14 @@ namespace HideoutSiege
                 if (nextDoor != null) Offer(state, nextDoor, false);
             }
             if (place == "security")
-                foreach (var repair in reply.Upgrades.Where(u => u.Place == "repair" && u.Repairs != "frontdoor" && reply.Damage.Any(d => d.Kind == u.Repairs)))
+            {
+                // Everything at once when more than one kind's broken (or it's under way), as at Surveillance.
+                var all = reply.Upgrades.FirstOrDefault(u => u.Repairs == "all");
+                if (all != null && (Current(all, out _) == "building" || (all.Locked == null && reply.Damage.Select(d => d.Kind).Distinct().Count() > 1)))
+                    Offer(state, all, false);
+                foreach (var repair in reply.Upgrades.Where(u => u.Place == "repair" && u.Repairs != "frontdoor" && u.Repairs != "all" && reply.Damage.Any(d => d.Kind == u.Repairs)))
                     Offer(state, repair, false);
+            }
             var unlocks = reply.Upgrades.Where(u => u.Place == place).ToList();
             if (unlocks.Count == 0) Info(state, Loc.T("build.unlocksNoServer"));
             var built = unlocks.Where(u => Current(u, out _) == "built").Select(u => u.Name).ToList();
@@ -306,7 +320,7 @@ namespace HideoutSiege
             return upgrade.State ?? "none";
         }
 
-        private static ItemRequirement[] Requirements(Upgrade upgrade)
+        internal static ItemRequirement[] Requirements(Upgrade upgrade)
         {
             var list = upgrade.Cost.Select(c => new ItemRequirement { TemplateId = c.Template, IntCount = c.Count }).ToArray();
             if (Singleton<HideoutRepresentation>.Instantiated)

@@ -530,7 +530,11 @@ namespace HideoutSiege
             private static void Postfix(string id, ref string __result)
             {
                 // Asked for every line of text the game shows: ordinal, not by the language's rules (several times slower).
-                if (Roomless.Count == 0 || id == null || !id.StartsWith("hideout_area_5", StringComparison.Ordinal) || !id.EndsWith("_description", StringComparison.Ordinal)) return;
+                if (id == null || !id.StartsWith("hideout_area_5", StringComparison.Ordinal) || !id.EndsWith("_description", StringComparison.Ordinal)) return;
+                // Surveillance's: what sieges have broken, repaired from its screen.
+                if (SiegeRepairs.Broken.Length > 0 && id.StartsWith("hideout_area_" + (int)Surveillance + "_stage_", StringComparison.Ordinal))
+                    __result = __result + "\n\n" + SiegeRepairs.Broken;
+                if (Roomless.Count == 0) return;
                 foreach (var type in Roomless)
                     if (id.StartsWith("hideout_area_" + (int)type + "_stage_", StringComparison.Ordinal))
                     {

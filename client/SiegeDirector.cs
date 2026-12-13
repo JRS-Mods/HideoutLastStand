@@ -453,6 +453,7 @@ namespace HideoutSiege
                 SetPhase(SiegePhase.Intermission);
                 SiegeState.CountdownUntil = Time.time + Plugin.WaveDelay.Value;
                 Net.Broadcast();
+                OutsideAtBreak();
                 // The next wave comes in during the break rather than the fight, and waits up the stairs.
                 var order = OrderFor(waves[i]);
                 PlanSecondEntry(i, order.Count);
@@ -952,10 +953,33 @@ namespace HideoutSiege
         // Each waiting attacker's health as he took his place: one that comes in hurt hasn't been hit by you.
         private readonly Dictionary<BotOwner, float> heldAt = new Dictionary<BotOwner, float>();
 
+        // Defenders already out of the front door as the break began (gone up the stairs after the last of the wave): they
+        // don't bring the next wave on until they've been back in. A player's report: the last one hid up the stairs, they
+        // went up and killed him, and the next wave came at once, with no break at all.
+        private readonly HashSet<int> outsideAtBreak = new HashSet<int>();
+
+        private static float OutOfTheDoor(Player p) => Vector3.Dot(p.Position - SiegeBreach.Doorway, SiegeBreach.Outward);
+
+        private void OutsideAtBreak()
+        {
+            outsideAtBreak.Clear();
+            foreach (var d in Defenders())
+                if (OutOfTheDoor(d) > LeftByTheDoor)
+                {
+                    outsideAtBreak.Add(d.Id);
+                    Plugin.Log.LogInfo($"[siege] {d.Profile?.Nickname} is out of the front door ({OutOfTheDoor(d):F1} m) as the break begins: it holds until they've been back in.");
+                }
+        }
+
         /// <summary>Why they come before the countdown's out (null if they don't): you went out to them, or one's been hit.</summary>
         private string HoldBroken()
         {
-            if (Defenders().Any(d => Vector3.Dot(d.Position - SiegeBreach.Doorway, SiegeBreach.Outward) > LeftByTheDoor)) return "someone went out of the front door";
+            foreach (var d in Defenders())
+            {
+                float outside = OutOfTheDoor(d);
+                if (outsideAtBreak.Contains(d.Id)) { if (outside <= 0f) outsideAtBreak.Remove(d.Id); continue; }
+                if (outside > LeftByTheDoor) return $"{d.Profile?.Nickname} went out of the front door ({outside:F1} m)";
+            }
             foreach (var bot in Waiting)
             {
                 if (!ReferenceEquals(lookingOut, null) && ReferenceEquals(bot, lookingOut)) continue;
@@ -1494,11 +1518,13 @@ namespace HideoutSiege
         }
 
         // Their guns' lights and lasers off while they wait: a laser down the stairs gave one away through the door. The
-        // game's own handling turns them on again once they're let go.
+        // game's own handling turns them on again once they're let go. While they wait nothing turns them on (WaitingLightsPatch):
+        // SAIN turned one on, this turned it off half a second later, and so on, every switch a click and a fiddle with the gun.
         private void LightsOffWhileWaiting(BotOwner bot)
         {
             try
             {
+                if (bot.GetPlayer != null) KeptDark[bot.GetPlayer.Id] = Time.time + 1.5f;
                 if (!(bot.GetPlayer?.HandsController is Player.FirearmController hands) || hands.Item == null) return;
                 var on = hands.Item.GetItemComponentsInChildren<EFT.InventoryLogic.LightComponent>().Where(l => l != null && l.IsActive).ToList();
                 if (on.Count == 0) return;
@@ -1506,6 +1532,12 @@ namespace HideoutSiege
             }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] A waiting attacker's light didn't go off: " + e.Message); }
         }
+
+        /// <summary>Attackers kept waiting (by player id), until when their gun lights stay off: renewed while they wait.</summary>
+        internal static readonly Dictionary<int, float> KeptDark = new Dictionary<int, float>();
+
+        internal static bool IsKeptDark(Player player) =>
+            player != null && KeptDark.TryGetValue(player.Id, out float until) && Time.time < until;
 
         private float nextKeptCheck;
 

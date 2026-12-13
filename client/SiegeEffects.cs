@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using Comfort.Common;
 using EFT;
@@ -40,8 +41,9 @@ namespace HideoutSiege
             var source = host.AddComponent<AudioSource>();
             source.playOnAwake = false;
             source.spatialBlend = 0f;
-            // Heard while the game's hushed (the black screen, the cinematic): that silences the game, not the siege.
-            source.ignoreListenerVolume = true;
+            // Not heard while the game's hushed either (from the raid's loading to the end of the cinematic): nothing is,
+            // the siege's static and alarm included (the user's call). The alarm going on the wake-up is heard once it's over.
+            source.ignoreListenerVolume = false;
             if (Singleton<BetterAudio>.Instantiated) source.outputAudioMixerGroup = Singleton<BetterAudio>.Instance.VeryStandartMixerGroup;
             return source;
         }
@@ -379,6 +381,24 @@ namespace HideoutSiege
         }
 
         internal static bool HasLightOn(BotOwner bot) => bot?.BotLight != null && bot.BotLight.IsEnable;
+    }
+
+    // An attacker kept waiting doesn't turn his gun's light or laser on (SiegeDirector.LightsOffWhileWaiting turns them off).
+    // SAIN turned them on regardless of the game's 3 s between switches, the siege turned them off, and the stairs were full
+    // of clicking and fiddling with attachments until they came in.
+    [HarmonyLib.HarmonyPatch(typeof(Player.FirearmController), nameof(Player.FirearmController.SetLightsState))]
+    internal static class WaitingLightsPatch
+    {
+        [HarmonyLib.HarmonyPrefix]
+        private static bool Prefix(ref LightsState[] lightsStates, Player ____player, ref bool __result)
+        {
+            if (lightsStates == null || ____player == null || !____player.IsAI || !SiegeDirector.IsKeptDark(____player)) return true;
+            if (!lightsStates.Any(s => s.IsActive)) return true;
+            lightsStates = lightsStates.Where(s => !s.IsActive).ToArray();
+            if (lightsStates.Length > 0) return true;
+            __result = false;
+            return false;
+        }
     }
 
     // In the dark they can't see far by their gun's light, and hardly at all without one. Night vision sees through it.
