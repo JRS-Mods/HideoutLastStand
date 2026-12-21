@@ -234,6 +234,7 @@ namespace HideoutSiege
             SiegeFlashes.Update,
             SiegeGas.Update,
             SiegeGear.SearchWorn,
+            SiegeStuckItems.Update,
             SiegeLean.Update,
             SiegeIntel.Update,
             SiegeGiveWay.Update,

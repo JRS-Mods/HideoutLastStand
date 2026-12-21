@@ -69,10 +69,17 @@ namespace HideoutSiege
             var controller = me.InventoryController;
             var equipment = controller.Inventory.Equipment;
 
+            // The gun you spawned holding is still being drawn, here and in the host's copy of you. Put away before that's
+            // finished, or with the gun moved while the host still has it in your hands, the host is left thinking it's
+            // being changed, and refuses it ever after ("is currently being modified"): you could draw it, but not fire it.
+            yield return HandsStill(controller, 5f);
+            if (Net.IsClient) yield return new WaitForSeconds(HostCatchesUp);
             bool handsFree = false;
             me.SetEmptyHands(_ => handsFree = true);
             float giveUp = Time.time + 4f;
             while (!handsFree && Time.time < giveUp) yield return null;
+            yield return HandsStill(controller, 2f);
+            if (Net.IsClient) yield return new WaitForSeconds(HostCatchesUp);
 
             var guns = Guns.Select(slot => equipment.GetSlot(slot).ContainedItem).Where(item => item != null).ToList();
             var gear = Gear.Select(slot => equipment.GetSlot(slot).ContainedItem).Where(item => item != null).ToList();
@@ -317,6 +324,16 @@ namespace HideoutSiege
             else chambered = ItemManipulator.SplitExact(top, 1, chamber, controller, controller, true);
             if (!chambered.Failed) yield return Run(controller, chambered);
             else Plugin.Log.LogInfo($"[siege] Couldn't chamber {weapon.ShortName}: {chambered.Error}");
+        }
+
+        // How long the host's copy of you can be behind with what's in your hands, in co-op. All of it on the black screen.
+        private const float HostCatchesUp = 1.5f;
+
+        // Until nothing's going in or out of your hands.
+        private static IEnumerator HandsStill(InventoryController controller, float seconds)
+        {
+            float giveUp = Time.time + seconds;
+            while (Time.time < giveUp && controller.SelectEvents(null).Any(e => e is IItemInHandsEventArgs)) yield return null;
         }
 
         private static IEnumerator Run(InventoryController controller, OperationResult operation)

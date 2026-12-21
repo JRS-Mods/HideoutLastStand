@@ -2,6 +2,14 @@
 
 What changed in each version of Tushonka: Hideout Last Stand, newest first. How everything works now is in the [README](README.md).
 
+## Unreleased
+
+Only the plugin has changed. In co-op, update it on the host (a Fika headless included) as well as on each player's game.
+
+### Fixed
+
+- **In co-op, the gun you started the siege holding couldn't be used all raid** (#14). Drawing it again, the host refused it ("is currently being modified"), and aiming or firing it threw errors. Your gear was being moved while the host's copy of you was still drawing that gun. Your game now waits for the draw to finish, here and on the host, before it puts the gun away and moves anything. And the host lets go of any item of a player's that it still thinks is being changed 20 seconds on, so nothing stays stuck like that.
+
 ## 1.0.4 (13 December 2026)
 
 Same requirements as 1.0.3. Only the plugin has changed.
