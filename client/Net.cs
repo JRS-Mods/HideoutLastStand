@@ -108,8 +108,14 @@ namespace HideoutSiege
 
         private static System.Collections.IEnumerator LeaveAt(EFT.ExitStatus status)
         {
-            while (UnityEngine.Time.time < SiegeState.CountdownUntil - 3f) yield return null;
-            SiegeExit.Leave(status);
+            // Not if you've left some other way meanwhile: then it's for a raid that's gone.
+            int raid = SiegeExit.Raid;
+            while (UnityEngine.Time.time < SiegeState.CountdownUntil - 3f)
+            {
+                if (SiegeExit.Raid != raid) yield break;
+                yield return null;
+            }
+            if (SiegeExit.Raid == raid) SiegeExit.Leave(status);
         }
 
         internal static async void ReceivedLayout(int[] types, int[] levels, int[] surfaceTypes, string[] surfaceIds, string[] copyNames, string[] copySnapshots, string ownerId = null)

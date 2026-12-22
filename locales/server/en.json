@@ -27,6 +27,8 @@
   "mail.wrecked": " On the way out they wrecked your {0}.",
   "mail.overrun": "They overran your hideout. While you were down they went through your stash, weapon racks and mannequins and took {0}.{1} You came round badly hurt: patch yourself up before your next raid.",
   "mail.overrunShared": "They overran the shared hideout. While you were down they went through your stash, weapon racks and mannequins and took {0}.{1} You came round badly hurt: patch yourself up before your next raid.",
+  "mail.overrunSpared": "They overran your hideout, but left your stash, weapon racks and mannequins alone.{0} You came round badly hurt: patch yourself up before your next raid.",
+  "mail.overrunSharedSpared": "They overran the shared hideout, but left your stash, weapon racks and mannequins alone.{0} You came round badly hurt: patch yourself up before your next raid.",
   "mail.wreckedShared": " On the way out they wrecked the shared hideout's {0}.",
   "mail.letIn": "You let them in.",
   "mail.away": "They came while you were out on a raid, and nobody was home to stop them.",

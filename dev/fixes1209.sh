@@ -6,7 +6,7 @@
 # its report watched on the menu and a practice launched under it (a PIT teammate killed in it, the server's log read for
 # his kit); then the hideout: lamps with the lights off, tubes and bulbs, the sentry's Load, the repair spots at the rubble
 # (one in a Hideout Extensions room) and a repair done there. SIEGE_WAVES defaults to three short waves. The profile, the
-# invasion state, the settings, Hideout Interiors' decor, PIT's teammates and Fika go back as they were. No build.ps1 at the
+# invasion state, the settings, Hideout Interiors' decor, PIT's teammates and Fika go back as they were. No build of the mod at the
 # end (it would repack the released 1.0.0 zip): the build cycle.sh installs is the working tree's, as installed before.
 # Args: [profile id]. Refuses to start while the game or the server is open.
 cd "/d/Tushonka - Hideout Siege" || exit 1

@@ -36,7 +36,7 @@ namespace HideoutSiege
         private void PlanObjectives()
         {
             objectives.Clear();
-            if (!Plugin.Objectives.Value || SiegeLauncher.Mode == SiegeLauncher.Practice) return;
+            if (!SiegeRules.Objectives || SiegeLauncher.Mode == SiegeLauncher.Practice) return;
             if (SiegeGenerator.Built) Objective("generator", Loc.K("objective.generator"), "ok");
             if (HideoutCopy.Levels().TryGetValue(EAreaType.IntelligenceCenter, out int intel) && intel > 0) Objective("intel", Loc.K("objective.intel"), "ok");
             SiegeState.Set("leader", waves.Length > 0 ? waves[waves.Length - 1].Name : "");
@@ -68,7 +68,7 @@ namespace HideoutSiege
             carried = GunName(slung);
             SiegeState.Set("carrier", bot.ProfileId + "|" + carried.ToUpperInvariant());
             SiegeState.Set("stolen", "alive");
-            if (Plugin.Objectives.Value) Objective("recovered", Loc.K("objective.recover", carried), "open");
+            if (SiegeRules.Objectives) Objective("recovered", Loc.K("objective.recover", carried), "open");
             Plugin.Log.LogInfo($"[siege] A {bot.Profile.Info.Settings.Role} has your {carried} on his back.");
         }
 
@@ -119,7 +119,7 @@ namespace HideoutSiege
         // makes for the front door. Out of it and up the stairs, he's away with the most valuable thing in your stash.
         private IEnumerator Thief(int wave)
         {
-            if (!Plugin.Objectives.Value || thiefTried || wave < 1 || SiegeLauncher.Mode == SiegeLauncher.Practice || (!TestAlways && UnityEngine.Random.value > .4f)) yield break;
+            if (!SiegeRules.Objectives || thiefTried || wave < 1 || SiegeLauncher.Mode == SiegeLauncher.Practice || (!TestAlways && UnityEngine.Random.value > .4f)) yield break;
             var stash = Area(EAreaType.Stash);
             if (stash == null) yield break;
             thiefTried = true;
@@ -195,7 +195,7 @@ namespace HideoutSiege
         // your prisoner, and he talks. Shoot him and he's just dead.
         private void Surrenders()
         {
-            if (!Plugin.Objectives.Value || prisonerTaken || SiegeLauncher.Mode == SiegeLauncher.Practice) return;
+            if (!SiegeRules.Objectives || prisonerTaken || SiegeLauncher.Mode == SiegeLauncher.Practice) return;
             if (prisoner == null)
             {
                 foreach (var bot in attackers)

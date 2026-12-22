@@ -28,7 +28,8 @@ public static class SiegeLoot
 
     /// <summary>
     /// Everything they could take, most valuable first, each with whatever's fitted to it: in the stash, on the weapon racks
-    /// and on the mannequins. Not money, and not a case with things in it.
+    /// and on the mannequins, money included. Not a case with things in it, and nothing in blacklist.json (nor anything with
+    /// something listed fitted to it).
     /// </summary>
     public static List<Candidate> Candidates(PmcData pmc, ItemHelper itemHelper, HandbookHelper handbook)
     {
@@ -61,11 +62,12 @@ public static class SiegeLoot
         }
         IEnumerable<Item> Fitted(Item item) => children[item.Id.ToString()].SelectMany(c => new[] { c }.Concat(Fitted(c)));
         double Value(Item item) => handbook.GetTemplatePrice(item.Template) * (item.Upd?.StackObjectsCount ?? 1) + Fitted(item).Sum(c => handbook.GetTemplatePrice(c.Template));
+        var listed = SiegeBlacklist.Current(itemHelper);
 
         return items
             .Where(i => (i.Location is not null && InStash(i)) || displayed.Contains(i.Id.ToString()))
-            .Where(i => !itemHelper.IsOfBaseclass(i.Template, BaseClasses.MONEY))
             .Where(i => !children[i.Id.ToString()].Any(c => c.Location is not null))
+            .Where(i => !listed(i.Template) && !Fitted(i).Any(c => listed(c.Template)))
             .Select(i => new Candidate(i, Value(i), new HashSet<string>(new[] { i.Id.ToString() }.Concat(Fitted(i).Select(c => c.Id.ToString())))))
             .Where(c => c.Worth > 0)
             .OrderByDescending(c => c.Worth)

@@ -162,7 +162,7 @@ namespace HideoutSiege
 
         /// <summary>Whether the menu offers the Shared Hideout: only with Fika (alone there's nobody to share it with, and two
         /// hideouts is just confusing), and only while the setting's on.</summary>
-        internal static bool Offered => Net.FikaInstalled && Plugin.SharedButton.Value;
+        internal static bool Offered => Net.FikaInstalled && SiegeRules.SharedButton;
 
         private static MenuScreen menuScreen;
 
@@ -189,7 +189,7 @@ namespace HideoutSiege
                 }
                 if (!Offered)
                 {
-                    Plugin.Log.LogInfo(Net.FikaInstalled ? "[siege] shared: the Shared Hideout button's switched off in the settings."
+                    Plugin.Log.LogInfo(Net.FikaInstalled ? "[siege] shared: the Shared Hideout's switched off on the server (SharedHideout in config.json)."
                         : "[siege] shared: no Fika, so no Shared Hideout button: there's nobody to share it with.");
                     return;
                 }
@@ -535,6 +535,8 @@ namespace HideoutSiege
 
         internal static void Update()
         {
+            // The server's said to put the button up or take it down.
+            if (SiegeRules.SharedButtonChanged()) OfferChanged();
             SharedLocks.Update();
             SharedPuppets.Update();
             SharedLayouts.Update();

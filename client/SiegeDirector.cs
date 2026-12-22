@@ -307,6 +307,8 @@ namespace HideoutSiege
         private IEnumerator Start()
         {
             while (!Ready()) yield return new WaitForSeconds(.5f);
+            // The server's timings, for this siege: it's the host's game that keeps them.
+            yield return SiegeRules.Ask();
             StartCoroutine(TeammatesInside());
             spawner = Singleton<IBotGame>.Instance.BotsController.BotSpawner;
             spawnPoints.AddRange(SiegeMap.Entrances);
@@ -326,6 +328,8 @@ namespace HideoutSiege
                 Plugin.Log.LogInfo($"[siege] {defenders} defenders: waves are {more:0.##} times the size, {atOnce} attackers at once.");
             }
             SiegeState.TotalWaves = waves.Length;
+            // On a headless, which siege this is comes from the server with the hideout of the one it's hosting for.
+            SiegeOwner.Ask();
             SiegeState.Set("mode", SiegeLauncher.Mode);
             SiegeState.Set("place", SiegeLauncher.Place);
             endless = SiegeLauncher.Mode == SiegeLauncher.Endless;
@@ -451,7 +455,7 @@ namespace HideoutSiege
                 }
                 SiegeState.Wave = i + 1;
                 SetPhase(SiegePhase.Intermission);
-                SiegeState.CountdownUntil = Time.time + Plugin.WaveDelay.Value;
+                SiegeState.CountdownUntil = Time.time + SiegeRules.BetweenWaves;
                 Net.Broadcast();
                 OutsideAtBreak();
                 // The next wave comes in during the break rather than the fight, and waits up the stairs.
@@ -662,16 +666,16 @@ namespace HideoutSiege
 
         // The hideout only has room for so many, however many of you there are: they wait past the gate, which has about this many places.
         private const int MostAtOnceForAGroup = 10;
-        private int atOnce = Plugin.MaxAlive.Value;
+        private int atOnce = SiegeRules.AttackersAtOnce;
 
         /// <summary>How much bigger each wave is for this many defenders: the setting's share more for each one after the first.</summary>
-        internal static float MoreFor(int defenders) => 1f + Mathf.Max(0, defenders - 1) * Plugin.MorePerPlayer.Value / 100f;
+        internal static float MoreFor(int defenders) => 1f + Mathf.Max(0, defenders - 1) * SiegeRules.MorePerPlayer / 100f;
 
         // One more at a time for each extra defender, while waves grow for them. Never under what's been set.
         private static int AtOnceFor(int defenders)
         {
-            int set = Plugin.MaxAlive.Value;
-            if (defenders <= 1 || Plugin.MorePerPlayer.Value <= 0) return set;
+            int set = SiegeRules.AttackersAtOnce;
+            if (defenders <= 1 || SiegeRules.MorePerPlayer <= 0) return set;
             return Mathf.Max(set, Mathf.Min(set + defenders - 1, MostAtOnceForAGroup));
         }
 
@@ -694,7 +698,7 @@ namespace HideoutSiege
                     counts[role] = count + 1;
                 }
             // Reinforcements might come in any wave after the first: room for them too, so they don't load mid-fight.
-            if (Plugin.Reinforcements.Value)
+            if (SiegeRules.Reinforcements)
             {
                 var all = SiegeModes.Scale(DefenceRating.Waves(tier, HideoutCopy.Seed));
                 for (int i = 1; i < all.Length; i++)
@@ -1250,7 +1254,7 @@ namespace HideoutSiege
 
         private IEnumerator Silent(WaveSpec wave)
         {
-            yield return new WaitForSeconds(Mathf.Min(8f, Plugin.WaveDelay.Value * .3f));
+            yield return new WaitForSeconds(Mathf.Min(8f, SiegeRules.BetweenWaves * .3f));
             if (finished) yield break;
             silentPending = 2;
             Plugin.Log.LogInfo("[siege] Two of them will slip in ahead of the wave.");
@@ -2577,14 +2581,14 @@ namespace HideoutSiege
             SettleCarrier();
             SiegeState.Remaining = 0;
             // Before the others hear it's won: they leave when this runs out, and the last break's has long since.
-            SiegeState.CountdownUntil = Time.time + Plugin.LootTime.Value;
+            SiegeState.CountdownUntil = Time.time + SiegeRules.Loot;
             SetPhase(SiegePhase.Won);
             SiegeSounds.Play("victory");
             SiegeSounds.StopAlarm();
             // Endless is held as far as the last wave cleared: you leave in the break before the next.
             int held = endless ? SiegeState.Wave - 1 : SiegeState.Wave;
             // Held: the banner says how long you've got to loot them (practice keeps nothing, so just held).
-            string loot = SiegeUi.Clock(Plugin.LootTime.Value);
+            string loot = SiegeUi.Clock(SiegeRules.Loot);
             bool practice = SiegeLauncher.Mode == SiegeLauncher.Practice;
             SiegeState.Announce(endless ? (practice ? Loc.K("banner.wavesHeld", held) : Loc.K("banner.wavesHeldLoot", held, loot))
                 : practice ? Loc.K("banner.held") : Loc.K("banner.heldLoot", loot), 8f);

@@ -8,6 +8,8 @@ namespace HideoutSiege
         public const string HideoutPreset = "assets/content/locations/_presets/bunker.scenespreset.bundle";
         public const string RouteState = "/hideoutsiege/state";
         public const string RouteTrigger = "/hideoutsiege/trigger";
+        // How the siege plays (difficulty, timings, which parts are on): the server's config.json sets it.
+        public const string RouteRules = "/hideoutsiege/rules";
         public const string RouteResult = "/hideoutsiege/result";
         public const string RouteGear = "/hideoutsiege/gear";
         public const string RouteDoor = "/hideoutsiege/door";

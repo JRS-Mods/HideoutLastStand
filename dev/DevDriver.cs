@@ -63,9 +63,9 @@ namespace HideoutSiege.Dev
             Plugin.Instance.Config.SaveOnConfigSet = false;
             if (Environment.GetEnvironmentVariable("SIEGE_FAST") != null)
             {
-                Plugin.WaveDelay.Value = float.TryParse(Environment.GetEnvironmentVariable("SIEGE_BREAK"), out float brk) ? brk : 3f;
-                Plugin.LootTime.Value = 12f;
-                Plugin.PrepTime.Value = Environment.GetEnvironmentVariable("SIEGE_TAKE") != null ? 30f : 14f;
+                float brk = float.TryParse(Environment.GetEnvironmentVariable("SIEGE_BREAK"), out float b) ? b : 3f;
+                float take = Environment.GetEnvironmentVariable("SIEGE_TAKE") != null ? 30f : 14f;
+                TestRules(() => { SiegeRules.BetweenWaves = brk; SiegeRules.Loot = 12f; SiegeRules.Prepare = take; });
             }
             // SIEGE_PERF: the measurements of Perf.cs (a long preparation time for them).
             Perf.Setup();
@@ -81,13 +81,20 @@ namespace HideoutSiege.Dev
             if (Environment.GetEnvironmentVariable("SIEGE_ALWAYS") != null)
             {
                 SiegeDirector.TestAlways = true;
-                Plugin.Reinforcements.Value = Plugin.SiegeEvents.Value = Plugin.SmarterAttackers.Value = Plugin.Objectives.Value = true;
+                TestRules(() => SiegeRules.Reinforcements = SiegeRules.SiegeEvents = SiegeRules.SmarterAttackers = SiegeRules.Objectives = true);
             }
             Tours.Listen();
             Logger.LogInfo("Test driver running.");
         }
 
         private static bool Skip() => false;
+
+        /// <summary>Test values for the server's siege settings: now, and again over each answer from the server.</summary>
+        internal static void TestRules(Action set)
+        {
+            set();
+            SiegeRules.Tested += set;
+        }
 
         private static int traced;
 

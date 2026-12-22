@@ -866,8 +866,10 @@ namespace HideoutSiege
                 return false;
             }
             if (!SiegeLauncher.InSiege) return true;
-            __result = null;
-            if (interactive is Appliance || interactive is EFT.Hideout.ShootingRange.InteractiveShootingRange) return false;
+            // The answer's only touched for what's answered here. Every prefix runs, even after one has said to skip the
+            // game's own: blanking it first wiped another's answer for something else (Fika's "Revive" on a downed player,
+            // so nobody could be revived in a siege).
+            if (interactive is Appliance || interactive is EFT.Hideout.ShootingRange.InteractiveShootingRange) { __result = null; return false; }
             // The Surveillance room's desk, or a monitor: the console, as at the Security station (and a monitor's which camera it shows).
             if (interactive is SiegeRoomDesk roomDesk)
             {
@@ -934,7 +936,10 @@ namespace HideoutSiege
                         },
                     },
                 };
+                return false;
             }
+            // A station's part with nothing to do in a siege.
+            __result = null;
             return false;
         }
     }

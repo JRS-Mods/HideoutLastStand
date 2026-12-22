@@ -62,7 +62,7 @@ public sealed partial class SharedHideout
         me.Store.RecordDefeat(Id, new SiegeDefeatReport
         {
             Defenders = players,
-            Wrecked = wrecked, Tier = tier, MostTaken = take, Health = .12 + .08 * medstation, Energy = .3, Hydration = .3, Security = security, Medstation = medstation,
+            Wrecked = wrecked, Tier = tier, MostTaken = take, StashSafe = !me.Store.StealOnDefeat, LevelsSafe = !me.Store.DowngradeOnDefeat, Health = .12 + .08 * medstation, Energy = .3, Hydration = .3, Security = security, Medstation = medstation,
         });
         // Registered first, then taken from anyone whose raid has already ended (their own hideout and racks are back, and
         // their profile can be saved). The rest pay as their raid ends (RaidOver). Whichever comes second takes it, once.

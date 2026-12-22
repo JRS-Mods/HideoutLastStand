@@ -19,7 +19,7 @@ namespace HideoutSiege
     {
         private int chargesLeft, chargesWave = -1;
 
-        private static int ChargesPerWave => Mathf.Clamp(Plugin.ChargesPerWave?.Value ?? 4, 1, 20);
+        private static int ChargesPerWave => Mathf.Clamp(SiegeRules.ChargesPerWave, 1, 20);
 
         // A new wave, a new lot: once a wave, the first wave's from the front door on.
         private void WaveCharges(int wave)

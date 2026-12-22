@@ -97,7 +97,7 @@
 - [ ] The beep, static, siren and explosion sound right. This hasn't been heard yet, because all testing was muted.
 - [ ] Fighting feels fair: try it with real gear and see whether attackers are too fast, too many, or too quiet.
 - [ ] Bodies can be looted, and what you take is kept after leaving.
-- [ ] Winning gives a minute to loot ("Loot them..." line), F10 leaves sooner, and no reward message arrives from Prapor.
+- [ ] Winning gives the server's time to loot (ten minutes unless config.json says otherwise; "Loot them..." line), F8 leaves sooner, and no reward message arrives from Prapor.
 - [ ] Stash station: Open stash shows an empty grid called Stash. Put loot in, win or lose: it's in your real stash afterwards, with nothing doubled. With a full stash, what doesn't fit comes by system message.
 - [ ] Take a backpack from a gear stand, fill it, drop it, fill another: after the raid that loot is in your stash and the bags are still on your stands.
 - [ ] Lose a Black Division siege: several things taken (4 at Security 3), and Hideout Overrun has a "Wrecked in your hideout" section (Security, Vents or Illumination down a level, or the front door's top upgrade). The hideout shows it at the lower level.

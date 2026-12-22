@@ -26,7 +26,7 @@ namespace HideoutSiege
         // if any of you can see it.
         private void FlashThrough(Vector3 breach, int wave)
         {
-            if (!Plugin.SmarterAttackers.Value || wave < 0 || wave >= waves.Length) return;
+            if (!SiegeRules.SmarterAttackers || wave < 0 || wave >= waves.Length) return;
             bool hard = waves[wave].Parts.Any(p => p.Count > 0 && p.Rung >= Rung.Raiders) || waves[wave].Boss != null;
             StartCoroutine(Flash(breach, hard));
             StartCoroutine(SmokeEntry(breach, wave));
@@ -214,7 +214,7 @@ namespace HideoutSiege
         // it come in after it. A few a wave (more as the waves go on), never two in quick succession.
         private IEnumerator ClearRooms(int wave)
         {
-            if (!Plugin.SmarterAttackers.Value) yield break;
+            if (!SiegeRules.SmarterAttackers) yield break;
             for (float until = Time.time + 30f; SiegeState.Phase != SiegePhase.Fighting && Time.time < until && !finished; ) yield return new WaitForSeconds(1f);
             int now = SiegeState.Wave;
             if (flashWave != wave) { flashWave = wave; flashThisWave = 0; }
@@ -376,7 +376,7 @@ namespace HideoutSiege
         private bool MayGas(int wave)
         {
             // Gas only while the ventilation's cut, as smoke.
-            if (!gasSiege || !Plugin.SmarterAttackers.Value || !SiegeGas.Installed || finished || !SiegeSmoke.Active) return false;
+            if (!gasSiege || !SiegeRules.SmarterAttackers || !SiegeGas.Installed || finished || !SiegeSmoke.Active) return false;
             if (gasWave != wave) { gasWave = wave; gasThisWave = 0; }
             return gasThisWave < GasAllowed(wave) && Time.time >= nextGas;
         }
@@ -409,7 +409,7 @@ namespace HideoutSiege
         // throw it, gets it thrown at them, to bring them out or blind them for the rest coming on through it in masks.
         private IEnumerator GasHoldouts(int wave)
         {
-            if (!gasSiege || !Plugin.SmarterAttackers.Value || !SiegeGas.Installed) yield break;
+            if (!gasSiege || !SiegeRules.SmarterAttackers || !SiegeGas.Installed) yield break;
             for (float until = Time.time + 30f; SiegeState.Phase != SiegePhase.Fighting && Time.time < until && !finished; ) yield return new WaitForSeconds(1f);
             int now = SiegeState.Wave;
             nextGas = Mathf.Max(nextGas, Time.time + (TestAlways ? 5f : 15f));
@@ -485,7 +485,7 @@ namespace HideoutSiege
         // next wave straight in): with him dead they come in blind, and that's all.
         private IEnumerator Scout(WaveSpec wave)
         {
-            if (!Plugin.SmarterAttackers.Value || second == Second.None) yield break;
+            if (!SiegeRules.SmarterAttackers || second == Second.None) yield break;
             yield return new WaitForSeconds(2f);
             if (finished) yield break;
             scoutPending = true;
@@ -559,7 +559,7 @@ namespace HideoutSiege
         private int SecondShare(int coming)
         {
             int half = Mathf.Max(1, coming / SecondEntryShare);
-            if (intel == null || !Plugin.SmarterAttackers.Value) return half;
+            if (intel == null || !SiegeRules.SmarterAttackers) return half;
             var (front, other) = intel.Value;
             if (front == other) return half;
             int share = other < front ? Mathf.CeilToInt(coming * 2f / 3f) : Mathf.Max(1, coming / 3);
@@ -572,7 +572,7 @@ namespace HideoutSiege
         // With a second way in, those at the front door wait for the others' charge, so they come at you from both sides together.
         private float TogetherAfter()
         {
-            if (!Plugin.SmarterAttackers.Value || second == Second.None || SecondGroup().Count == 0) return 0f;
+            if (!SiegeRules.SmarterAttackers || second == Second.None || SecondGroup().Count == 0) return 0f;
             bool charge = second == Second.Tunnel ? !SiegeEntries.TunnelOpen && !SiegeEvents.CollapseThisWave : SiegeBreach.EmergencyDoor() != null && SiegeBreach.IsShut(SiegeBreach.EmergencyDoor());
             SiegeState.Announce(Loc.K("banner.twoSides"), 3f);
             return charge ? InnerFuse : 0f;
@@ -584,7 +584,7 @@ namespace HideoutSiege
         // breaker's tripped, lights and mounted gun out until someone resets it.
         private IEnumerator Saboteur(int wave)
         {
-            if (!Plugin.SmarterAttackers.Value || wave < 2 || !TestAlways && !SiegeIntel.Saboteur(HideoutCopy.Seed ?? 0, wave)) yield break;
+            if (!SiegeRules.SmarterAttackers || wave < 2 || !TestAlways && !SiegeIntel.Saboteur(HideoutCopy.Seed ?? 0, wave)) yield break;
             // Your cameras, if you've some working: half the time he goes for one of those.
             var camera = SiegeCctv.Cameras.Where(c => c != null && c.gameObject.activeInHierarchy).OrderBy(_ => UnityEngine.Random.value).FirstOrDefault();
             if (camera != null && (UnityEngine.Random.value < .5f || !SiegeGenerator.Built || SiegeGenerator.Cut))
@@ -645,7 +645,7 @@ namespace HideoutSiege
         // at where you are for a while, keeping your head down while the rest come on.
         private IEnumerator Suppression(int wave)
         {
-            if (!Plugin.SmarterAttackers.Value || wave < 1 || !waves[wave].Parts.Any(p => p.Count > 0 && p.Rung >= Rung.Raiders)) yield break;
+            if (!SiegeRules.SmarterAttackers || wave < 1 || !waves[wave].Parts.Any(p => p.Count > 0 && p.Rung >= Rung.Raiders)) yield break;
             yield return new WaitForSeconds(6f);
             // Looked for a while: at a wave's start they're still outside, or on their way in, and a moment later none of
             // those near the door may see the way to you yet. (Tried once, it gave up for the wave: in the 2026-12-05
@@ -721,7 +721,7 @@ namespace HideoutSiege
         // Once a wave's down to a few, sometimes the rest pull back up the stairs, and come again a little later with more.
         private const float RegroupChance = .35f, RegroupAfter = 12f;
 
-        private bool Regroups(int wave) => Plugin.SmarterAttackers.Value && wave >= 1 && (TestAlways || UnityEngine.Random.value < RegroupChance);
+        private bool Regroups(int wave) => SiegeRules.SmarterAttackers && wave >= 1 && (TestAlways || UnityEngine.Random.value < RegroupChance);
 
         private void FallBack()
         {

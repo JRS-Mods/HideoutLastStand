@@ -17,21 +17,55 @@ public sealed class SiegeConfig
 {
     // How often: "Casual" (6 to 12 hours), "Normal" (3 to 8), "Hardcore" (1 to 3), or empty to go by the hours below.
     public string Frequency { get; set; } = "";
-    public double MinHoursBetween { get; set; } = 3;
-    public double MaxHoursBetween { get; set; } = 8;
-    public double HoursAfterDefeat { get; set; } = 2;
-    // Whether each player can choose how often their own hideout's invaded (F12, "Invasion frequency"). The shared
-    // hideout always goes by the settings above.
-    public bool PlayersSetFrequency { get; set; } = true;
-    public bool InvadedOnFirstRun { get; set; } = true;
+    public double MinHoursBetween { get; set; } = 4;
+    public double MaxHoursBetween { get; set; } = 12;
+    public bool InvadedOnFirstRun { get; set; } = false;
     // Each player's stash box in the siege: how much they can put away for afterwards.
     public int StashBoxColumns { get; set; } = 10;
-    public int StashBoxRows { get; set; } = 6;
+    public int StashBoxRows { get; set; } = 40;
     // A hideout nobody defends (the defence declined, or the countdown run out during a raid): the share of what the stash,
     // racks and mannequins are worth that they take, before Security (each level keeps a quarter of it safe).
     public double UndefendedSharePercent { get; set; } = 20;
     // Whether an invasion that comes while you're out on a raid costs you that share.
-    public bool RaidedWhileAway { get; set; } = true;
+    public bool RaidedWhileAway { get; set; } = false;
+    // How the siege plays, for every siege on this server, whoever hosts it (a Fika headless included). Each game asks as
+    // the raid starts, and the menu has them with each player's invasion status.
+    // "Easy", "Normal", "Hard" or "Hardcore": how big the waves are, how well they shoot, and how much they take if they win.
+    public string Difficulty { get; set; } = "Normal";
+    // In seconds: from waking up to the door blowing (anywhere from half of it to all of it, if it varies), the break
+    // between waves, and the time to loot after the last.
+    public double SecondsToPrepare { get; set; } = 60;
+    public bool PreparationTimeVaries { get; set; } = false;
+    public double SecondsBetweenWaves { get; set; } = 180;
+    public double SecondsToLootAfterWinning { get; set; } = 600;
+    // How many attackers are in at once (the rest wait their turn), and in co-op how much bigger each wave is for every
+    // player after the first.
+    public int AttackersAtOnce { get; set; } = 5;
+    public int BiggerWavesPerExtraPlayerPercent { get; set; } = 80;
+    // Parts of the siege that can be turned off.
+    public bool SiegeEvents { get; set; } = true;
+    public bool Objectives { get; set; } = true;
+    public bool SmarterAttackers { get; set; } = true;
+    public bool Reinforcements { get; set; } = true;
+    // PIT Fireteams teammates hold posts by the front door instead of following.
+    public bool TeammatesHoldPosts { get; set; } = true;
+    // Shutters: the charges it takes to bring one down, the charges each wave brings, how long one takes to roll, and
+    // whether they all drop when a camera sees an attacker (with the camera alarm built).
+    public int ChargesToBlowAShutter { get; set; } = 1;
+    public int BreachingChargesAWave { get; set; } = 4;
+    public double SecondsForAShutterToRoll { get; set; } = 2;
+    public bool ShuttersDropOnAlarm { get; set; } = true;
+    // With Fika: the Shared Hideout, one hideout everyone on the server shares (its button on the main menu). Off, nobody
+    // can go in, whatever their game says.
+    public bool SharedHideout { get; set; } = false;
+    // The sieges players start themselves from the menu: Practice (nothing at risk) and Endless (wave after wave). Off, its
+    // button's gone from everyone's menu and the server refuses it.
+    public bool PracticeSieges { get; set; } = true;
+    public bool EndlessSieges { get; set; } = true;
+    // Losing a siege (your own hideout's, or the shared one's): whether a station or the front door's upgrade is knocked
+    // down a level, and whether they take things from the stash, weapon racks and mannequins.
+    public bool DowngradeStationsOnDefeat { get; set; } = false;
+    public bool StealFromStashOnDefeat { get; set; } = true;
 }
 
 public sealed class SiegeProfileState
@@ -70,9 +104,6 @@ public sealed class SiegeProfileState
     public Dictionary<string, string> Sentries { get; set; } = [];
     // How many of Surveillance's levels Mechanic has written to this player about (the first comes with a radio).
     public int SurveillanceTold { get; set; }
-    // The hours between invasions this player chose (F12): none, and it's the server's.
-    public double? MinHours { get; set; }
-    public double? MaxHours { get; set; }
 }
 
 public sealed class SiegeTaken
@@ -99,6 +130,9 @@ public sealed class SiegeDefeatReport
     public List<SiegeWrecked> Wrecked { get; set; } = [];
     public int Tier { get; set; }
     public int MostTaken { get; set; }
+    // The server's set so that losing takes nothing from the stash (StashSafe), or knocks nothing down a level (LevelsSafe).
+    public bool StashSafe { get; set; }
+    public bool LevelsSafe { get; set; }
     public double Health { get; set; }
     public double Energy { get; set; }
     public double Hydration { get; set; }
@@ -138,9 +172,6 @@ public record SiegeHelloData : IRequestData
 {
     // The language the asking game is in: what the server says to that player from then on is in it.
     public string? Language { get; init; }
-    // The hours between invasions of their own hideout they've chosen (F12); none to go by the server's.
-    public double? MinHours { get; init; }
-    public double? MaxHours { get; init; }
 }
 
 public record SiegeJoinData : IRequestData
@@ -166,6 +197,19 @@ public sealed class SiegeStateId : System.Text.Json.Serialization.JsonConverter<
     public override void Write(Utf8JsonWriter writer, MongoId value, JsonSerializerOptions options) => writer.WriteStringValue(value.ToString());
 }
 
+/// <summary>The settings file, made (or brought up to date) as the server starts, and blacklist.json.</summary>
+[Injectable(TypePriority = OnLoadOrder.PostLoad + 44)]
+public sealed class SiegeConfigLoader(SiegeStore store, ISptLogger<SiegeConfigLoader> logger) : IOnLoad
+{
+    public Task OnLoadAsync(CancellationToken cancellationToken)
+    {
+        store.LoadConfig();
+        // And the items they never take, beside it.
+        SiegeBlacklist.Load(text => logger.Info(text), text => logger.Warning(text));
+        return Task.CompletedTask;
+    }
+}
+
 /// <summary>
 /// Keeps each profile's invasion schedule in the mod's own folder (never in the profile). Holding out pays in what you loot
 /// and put away in the siege, not by message.
@@ -182,12 +226,25 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
     private static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     private string StatePath => System.IO.Path.Combine(folder, "state.json");
 
+    private string ConfigPath => System.IO.Path.Combine(folder, "config.json");
+
+    /// <summary>
+    /// As the server starts: config.json read, and written with every setting there is. Until something asked for a
+    /// setting (a game asking about its siege), there wasn't one to change on a server that had just been given the mod.
+    /// </summary>
+    public void LoadConfig()
+    {
+        bool had = File.Exists(ConfigPath);
+        lock (gate) _ = Config;
+        if (File.Exists(ConfigPath)) logger.Info($"Hideout Last Stand: settings {(had ? "read from" : "written to")} {ConfigPath}.");
+    }
+
     private SiegeConfig Config
     {
         get
         {
             if (config is not null) return config;
-            string path = System.IO.Path.Combine(folder, "config.json");
+            string path = ConfigPath;
             try
             {
                 if (File.Exists(path)) config = JsonSerializer.Deserialize<SiegeConfig>(File.ReadAllText(path));
@@ -203,6 +260,56 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
     public (int Columns, int Rows) StashBoxSize
     {
         get { lock (gate) return (Math.Clamp(Config.StashBoxColumns, 1, 10), Math.Clamp(Config.StashBoxRows, 1, 100)); }
+    }
+
+    /// <summary>Whether the Shared Hideout's on (config.json): off, nobody can go in.</summary>
+    public bool SharedHideoutOn { get { lock (gate) return Config.SharedHideout; } }
+
+    /// <summary>Whether players can start a siege of their own of this kind (config.json): "practice" or "endless".</summary>
+    public bool OwnSiegeOn(string? mode)
+    {
+        lock (gate) return mode switch { SiegePlayModes.Practice => Config.PracticeSieges, SiegePlayModes.Endless => Config.EndlessSieges, _ => true };
+    }
+
+    /// <summary>Whether losing a siege knocks a station (or the front door's upgrade) down a level.</summary>
+    public bool DowngradeOnDefeat { get { lock (gate) return Config.DowngradeStationsOnDefeat; } }
+
+    /// <summary>Whether losing a siege costs things from the stash, weapon racks and mannequins.</summary>
+    public bool StealOnDefeat { get { lock (gate) return Config.StealFromStashOnDefeat; } }
+
+    /// <summary>How the siege plays (config.json), within what the siege can work with. The game's SiegeRules reads it.</summary>
+    public object Rules
+    {
+        get
+        {
+            lock (gate)
+            {
+                var c = Config;
+                int difficulty = (c.Difficulty?.Trim().ToLowerInvariant()) switch { "easy" => 0, "hard" => 2, "hardcore" => 3, _ => 1 };
+                return new
+                {
+                    Difficulty = difficulty,
+                    Prepare = Math.Clamp(c.SecondsToPrepare, 10, 300),
+                    VaryPrep = c.PreparationTimeVaries,
+                    BetweenWaves = Math.Clamp(c.SecondsBetweenWaves, 0, 600),
+                    Loot = Math.Clamp(c.SecondsToLootAfterWinning, 10, 900),
+                    AttackersAtOnce = Math.Clamp(c.AttackersAtOnce, 1, 20),
+                    MorePerPlayer = Math.Clamp(c.BiggerWavesPerExtraPlayerPercent, 0, 200),
+                    c.SiegeEvents,
+                    c.Objectives,
+                    c.SmarterAttackers,
+                    c.Reinforcements,
+                    TeammatesHold = c.TeammatesHoldPosts,
+                    ShutterCharges = Math.Clamp(c.ChargesToBlowAShutter, 1, 5),
+                    ChargesPerWave = Math.Clamp(c.BreachingChargesAWave, 1, 20),
+                    ShutterSeconds = Math.Clamp(c.SecondsForAShutterToRoll, .5, 8),
+                    AlarmShutters = c.ShuttersDropOnAlarm,
+                    SharedButton = c.SharedHideout,
+                    Practice = c.PracticeSieges,
+                    Endless = c.EndlessSieges,
+                };
+            }
+        }
     }
 
     private SiegeProfileState Get(string id)
@@ -250,10 +357,9 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
         catch (Exception e) { logger.Warning("Hideout Last Stand: couldn't save state.json: " + e.Message); }
     }
 
-    // The hours between this hideout's invasions: what its player chose, if they have and the server lets them, else the server's.
+    // The hours between invasions, as the server's set them: the same for every hideout.
     private (double Min, double Max) Hours(SiegeProfileState? s)
     {
-        if (s is { MinHours: double min, MaxHours: double max } && Config.PlayersSetFrequency) return (min, max);
         switch (Config.Frequency?.Trim().ToLowerInvariant())
         {
             case "casual": return (6, 12);
@@ -341,35 +447,6 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
     {
         var (min, max) = Hours(s);
         return (long)(max > min ? random.GetDouble(min, max) * 3600 : min * 3600);
-    }
-
-    /// <summary>
-    /// How often this player wants their own hideout invaded (F12), as their game says with each question: null for the
-    /// server's. A change counts at once: an invasion due later than the new longest gap is brought forward into it.
-    /// </summary>
-    public void ChooseFrequency(string id, double? minHours, double? maxHours)
-    {
-        if (id == SharedHideout.Id) return;
-        lock (gate)
-        {
-            double? min = null, max = null;
-            if (minHours is double a && maxHours is double b && Config.PlayersSetFrequency)
-            {
-                min = Math.Clamp(Math.Min(a, b), 0.25, 168);
-                max = Math.Clamp(Math.Max(a, b), min.Value, 168);
-            }
-            var s = Get(id);
-            if (s.MinHours == min && s.MaxHours == max) return;
-            s.MinHours = min;
-            s.MaxHours = max;
-            var (_, longest) = Hours(s);
-            bool sooner = s.NextInvasion > Now + (long)(longest * 3600);
-            if (sooner) s.NextInvasion = Now + NextGap(s);
-            Save();
-            logger.Info(min is null
-                ? $"Hideout Last Stand: {id} goes by the server's invasion frequency."
-                : $"Hideout Last Stand: {id} chose {min:0.##} to {max:0.##} hours between invasions{(sooner ? $"; the next is now in {(s.NextInvasion - Now) / 3600.0:0.#} h" : "")}.");
-        }
     }
 
     /// <summary>
@@ -493,16 +570,10 @@ public sealed class SiegeStore(RandomUtil random, ISptLogger<SiegeStore> logger)
             var s = Get(id);
             s.LastTier = result.Tier;
             s.LastDifficulty = Math.Clamp(result.Difficulty, 0, 3);
-            if (result.Victory)
-            {
-                s.Wins++;
-                s.NextInvasion = Now + NextGap(s);
-            }
-            else
-            {
-                s.Losses++;
-                s.NextInvasion = Now + (long)(Config.HoursAfterDefeat * 3600);
-            }
+            if (result.Victory) s.Wins++;
+            else s.Losses++;
+            // Held or lost, the next one's a random time between the server's least and most hours apart.
+            s.NextInvasion = Now + NextGap(s);
             s.NextSeed = NewSeed();
             Record(s, new SiegeRecord { Result = result.Victory ? "held" : "lost", Tier = result.Tier, Waves = result.Waves, Kills = result.Kills, Breaches = result.Breaches, Leader = result.Leader ?? "", Objectives = result.Objectives ?? [] });
             Save();
@@ -686,6 +757,8 @@ public sealed class SiegeRouter(JsonUtil json, SiegeStore store, SiegeRackGear g
     }),
     new RouteAction<SiegeModeData>(SiegeIds.RouteMode, (_, data, session, _, _) =>
     {
+        // A practice or endless the server has switched off: the game's told, and doesn't start.
+        if (!store.OwnSiegeOn(data.Mode)) return new ValueTask<string>("{\"Refused\":true,\"Off\":true}");
         SiegePlayModes.Set(session.ToString(), data.Mode, data.InShared == true);
         // A siege of the shared hideout from someone who isn't in it (the server put them out): the game's told, and doesn't start.
         bool refused = (data.Mode == SiegePlayModes.Shared && !SiegePlayModes.IsShared(session.ToString()))
@@ -709,14 +782,13 @@ public sealed class SiegeRouter(JsonUtil json, SiegeStore store, SiegeRackGear g
     {
         string me = session.ToString();
         SiegeLang.Said(me, data.Language);
-        // A headless that hosts sieges has no hideout of its own to be invaded.
-        if (!SiegeOwners.IsHeadless(me)) store.ChooseFrequency(me, data.MinHours, data.MaxHours);
         // Inside the shared hideout, it's that one's invasions you see; with it, the other hideout's next invasion (your own
         // inside it, the shared one's outside), so the menu shows both without going into either.
         bool inside = SharedHideout.IsInside(me);
         var answer = JsonSerializer.SerializeToNode(store.Status(SharedHideout.StateId(me), me))!.AsObject();
         if (inside || SharedHideout.Exists) answer["Other"] = JsonSerializer.SerializeToNode(store.Brief(inside ? me : SharedHideout.Id));
         answer["OtherShared"] = !inside;
+        answer["Rules"] = JsonSerializer.SerializeToNode(store.Rules);
         return new ValueTask<string>(answer.ToJsonString());
     }),
     new RouteAction<SiegeEmptyData>(SiegeIds.RouteDefeatSeen, (_, _, session, _, _) =>
@@ -725,6 +797,8 @@ public sealed class SiegeRouter(JsonUtil json, SiegeStore store, SiegeRackGear g
         store.DefeatSeen(SharedHideout.StateId(session.ToString()), session.ToString());
         return new ValueTask<string>("{}");
     }),
+    // Asked by each game as a siege starts (a Fika headless too, which has no hideout of its own to ask about).
+    new RouteAction<SiegeEmptyData>(SiegeIds.RouteRules, (_, _, _, _, _) => new ValueTask<string>(JsonSerializer.Serialize(store.Rules))),
     new RouteAction<SiegeEmptyData>(SiegeIds.RouteTrigger, (_, _, session, _, _) =>
     {
         store.Trigger(SharedHideout.StateId(session.ToString()));

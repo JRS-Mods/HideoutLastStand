@@ -133,14 +133,23 @@ namespace HideoutSiege.Dev
             Busy = false;
         }
 
+        private static SiegeDifficulty tourDifficulty;
+        private static bool difficultyHeld;
+
         /// <summary>The mode for this launch, and its settings: practice with the countdown hidden, endless on Hard.</summary>
         internal static string ModeFor(int launch)
         {
             if (Modes.Length == 0) return "";
             string mode = Modes[Mathf.Min(launch, Modes.Length - 1)].Trim().ToLowerInvariant();
             Plugin.ShowCountdown.Value = mode != "practice";
-            Plugin.Difficulty.Value = mode == "endless" ? SiegeDifficulty.Hard : SiegeDifficulty.Normal;
-            Show(mode == "practice" ? "A3" : mode == "endless" ? "A4" : "R", $"launching {(mode.Length == 0 ? "a siege" : mode)}; wave countdown {(Plugin.ShowCountdown.Value ? "on" : "off")}, difficulty {Plugin.Difficulty.Value}");
+            tourDifficulty = mode == "endless" ? SiegeDifficulty.Hard : SiegeDifficulty.Normal;
+            if (!difficultyHeld)
+            {
+                difficultyHeld = true;
+                DevDriver.TestRules(() => SiegeRules.Difficulty = tourDifficulty);
+            }
+            else SiegeRules.Difficulty = tourDifficulty;
+            Show(mode == "practice" ? "A3" : mode == "endless" ? "A4" : "R", $"launching {(mode.Length == 0 ? "a siege" : mode)}; wave countdown {(Plugin.ShowCountdown.Value ? "on" : "off")}, difficulty {SiegeRules.Difficulty}");
             return mode == "practice" ? SiegeLauncher.Practice : mode == "endless" ? SiegeLauncher.Endless : "";
         }
 

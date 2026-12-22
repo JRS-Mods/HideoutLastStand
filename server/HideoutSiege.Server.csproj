@@ -6,12 +6,12 @@
     <Authors>JRS</Authors>
     <Company>JRS</Company>
     <Copyright>Copyright © 2026 JRS</Copyright>
-    <Version>1.0.4</Version>
+    <Version>1.0.5</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <DebugType>none</DebugType>
-    <SPTPath Condition="'$(SPTPath)' == ''">F:\SPT</SPTPath>
+    <SPTPath Condition="'$(SPTPath)' == ''">C:\Users\Haze_of_dream\AppData\Roaming\SPT 4.1.6</SPTPath>
     <Runtime>$(SPTPath)\SPT_Runtime</Runtime>
   </PropertyGroup>
   <ItemGroup>

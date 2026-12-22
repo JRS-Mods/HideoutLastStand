@@ -72,6 +72,9 @@ namespace HideoutSiege
         internal static bool IsPractice => CurrentMode == Practice;
         internal static bool IsEndless => CurrentMode == Endless;
 
+        /// <summary>Whether the server lets players start this siege of their own (the invasion's always on).</summary>
+        internal static bool OwnSiegeOn(string mode) => mode == Practice ? SiegeRules.Practice : mode != Endless || SiegeRules.Endless;
+
         /// <summary>Which hideout a practice or endless is of: "shared" for the shared hideout, "" for your own.</summary>
         internal static string Place = "";
 
@@ -87,6 +90,7 @@ namespace HideoutSiege
         /// <param name="inShared">A practice or endless of the shared hideout rather than your own: gone into first if you're not in it.</param>
         internal static bool Launch(string mode = "", bool inShared = false)
         {
+            if (!OwnSiegeOn(mode)) { Plugin.Log.LogWarning($"[siege] The server has {mode} sieges switched off."); return false; }
             inShared &= mode == Practice || mode == Endless;
             // Your own siege, or the invasion of your own hideout, from inside the shared hideout: your own's put back first.
             if (SharedHideout.In && mode != Shared && !inShared)
@@ -121,6 +125,16 @@ namespace HideoutSiege
             try
             {
                 string said = SPT.Common.Http.RequestHandler.PostJson(SiegeIds.RouteMode, Newtonsoft.Json.JsonConvert.SerializeObject(new { Mode, InShared = inShared }));
+                // The server's switched this practice or endless off since the menu last asked: its button goes.
+                if (said != null && said.Contains("\"Off\""))
+                {
+                    Mode = "";
+                    Place = "";
+                    Restore();
+                    if (mode == Practice) SiegeRules.Practice = false; else SiegeRules.Endless = false;
+                    Plugin.Log.LogWarning($"[siege] The server refused the {mode}: it's switched off there.");
+                    return false;
+                }
                 // The server doesn't have you in the shared hideout (it was restarted, or put you out): nothing to defend there.
                 if ((mode == Shared || inShared) && said != null && said.Contains("Refused"))
                 {

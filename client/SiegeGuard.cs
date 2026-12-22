@@ -43,7 +43,7 @@ namespace HideoutSiege
         public static bool Wants(BotOwner bot, out Vector3 post, out Vector3 watch)
         {
             post = watch = default;
-            if (bot == null || bot.IsDead || Plugin.TeammatesHold == null || !Plugin.TeammatesHold.Value || Net.IsClient || !SiegeLauncher.InSiege) return false;
+            if (bot == null || bot.IsDead || !SiegeRules.TeammatesHold || Net.IsClient || !SiegeLauncher.InSiege) return false;
             if (!Teammate(bot)) return false;
             // Fighting: PIT's and SAIN's. Not for one of them waiting up the stairs, who's held and can't fight back: with the
             // front door blown, teammates saw them from inside and ran up the stairs after them, and as one was hit the next
