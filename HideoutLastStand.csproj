@@ -119,15 +119,16 @@
   </Target>
 
   <Target Name="InstallMod" Condition="'$(Install)' == 'true'">
-    <!-- Not over a running game or server: their files are in use. -->
-    <Exec Command="tasklist /FI &quot;IMAGENAME eq EscapeFromTarkov.exe&quot; | %SystemRoot%\System32\findstr.exe /I EscapeFromTarkov.exe &gt;NUL" IgnoreExitCode="true" StandardOutputImportance="low">
+    <!-- Not over a running game or server of this install: their files are in use. One run from another SPT folder (a
+         second copy for testing) is left alone. Exit code 0: one is running from here. -->
+    <Exec Command="%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -Command &quot;$root = [IO.Path]::GetFullPath('$(SPTPath)').TrimEnd('\') + '\'; if (Get-Process -Name EscapeFromTarkov -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($root, 'OrdinalIgnoreCase') }) { exit 0 } else { exit 1 }&quot;" IgnoreExitCode="true" StandardOutputImportance="low">
       <Output TaskParameter="ExitCode" PropertyName="GameRunning" />
     </Exec>
-    <Exec Command="tasklist /FI &quot;IMAGENAME eq SPT.Server.exe&quot; | %SystemRoot%\System32\findstr.exe /I SPT.Server.exe &gt;NUL" IgnoreExitCode="true" StandardOutputImportance="low">
+    <Exec Command="%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -Command &quot;$root = [IO.Path]::GetFullPath('$(SPTPath)').TrimEnd('\') + '\'; if (Get-Process -Name SPT.Server -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($root, 'OrdinalIgnoreCase') }) { exit 0 } else { exit 1 }&quot;" IgnoreExitCode="true" StandardOutputImportance="low">
       <Output TaskParameter="ExitCode" PropertyName="ServerRunning" />
     </Exec>
-    <Error Condition="'$(GameRunning)' == '0'" Text="The game is running: close it before installing, or leave out -p:Install=true." />
-    <Error Condition="'$(ServerRunning)' == '0'" Text="The SPT server is running: close it before installing, or leave out -p:Install=true." />
+    <Error Condition="'$(GameRunning)' == '0'" Text="This install's game is running: close it before installing, or leave out -p:Install=true." />
+    <Error Condition="'$(ServerRunning)' == '0'" Text="This install's SPT server is running: close it before installing, or leave out -p:Install=true." />
 
     <PropertyGroup>
       <InstalledServer>$(SPTPath)\SPT_Runtime\user\mods\$(ServerName)</InstalledServer>

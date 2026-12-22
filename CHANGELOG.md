@@ -15,9 +15,11 @@ Update the server mod as well as the plugin. In co-op, update the plugin on the 
 - **Losing can be made to cost less.** Two more in `config.json`: `DowngradeStationsOnDefeat` (a station or the front door's upgrade knocked down a level) and `StealFromStashOnDefeat` (things taken from the stash, racks and mannequins), both on to begin with. Off, the Hideout Overrun screen and the message say that's been spared. They count for your own hideout's defeat and the shared hideout's.
 - **Built with `HideoutLastStand.csproj`**, which replaces `build.ps1`: `dotnet build HideoutLastStand.csproj` builds every part at once and packs the zip in the SPT folder's layout (`-p:SPTPath=...` for another SPT install, `-p:Install=true` to install it there).
 - **Practice and Endless can be switched off.** `PracticeSieges` and `EndlessSieges` in `config.json` (both on to begin with). Off, its button is gone from everyone's menu, and the server refuses it from a game that hasn't heard yet.
+- **Items they never take.** `blacklist.json`, beside the server mod's `config.json` (made when the server starts, with the Lega Medal and every case, wallet and organiser in it), lists items by template id, or by parent id for every item of a kind. Nothing listed is taken when you lose a siege, from a hideout nobody defended, or by the thief, and a gun or armour with something listed on it is left whole. It's read again whenever it changes.
+- **They take money now.** On a defeat, from a hideout nobody defended or by the thief, a stack of roubles, dollars or euros is taken like anything else, by what it's worth. List money's parent (`543be5dd4bdc2deb348b4569`) in `blacklist.json` to keep it safe as before.
 - **What stays in F12:** the opening cinematic, announcements, volume, your keys, the HUD, the tablet, performance, the last wave sliders, and Invade my hideout now.
 - **New defaults:** 60 seconds to prepare (it no longer varies), three minutes between waves, ten minutes to loot after winning, 5 attackers at once, one charge to blow a shutter, no kill counter, no hostiles left count, and no Shared Hideout button. The keys are F8 to leave after winning, F2 to allow and F3 to decline. Only new settings files get these: ones you already have keep what's in them.
-- **Hostiles left can be shown or hidden.** **Hostiles left** in F12 (HUD) shows the count of attackers still standing during a wave, on the HUD and on the tablet. Off (the default), the HUD says UNDER ATTACK instead. It's your own setting, whoever hosts.
+- **Hostiles left can be shown or hidden.** **Hostiles left** in F12 (HUD) shows the count of attackers still standing during a wave, on the HUD and on the tablet. Off (the default), the HUD shows only which wave it is. It's your own setting, whoever hosts.
 
 ### Fixed
 
@@ -27,7 +29,7 @@ Update the server mod as well as the plugin. In co-op, update the plugin on the 
 - **Leaving with Fika's extract key and the siege's leave key on the same key** (Fika's is F8) asked the raid to end twice when you were downed or dead, and the second went wrong partway. The second is skipped now.
 - **The server mod's `config.json` wasn't there to change until a game had asked the server about a siege.** It's written as the server starts now, with every setting, and the server's log says where.
 
-## 1.0.4 (13 December 2026)
+## 1.0.5 (13 December 2026)
 
 Same requirements as 1.0.3. Only the plugin has changed.
 

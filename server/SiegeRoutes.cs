@@ -197,13 +197,15 @@ public sealed class SiegeStateId : System.Text.Json.Serialization.JsonConverter<
     public override void Write(Utf8JsonWriter writer, MongoId value, JsonSerializerOptions options) => writer.WriteStringValue(value.ToString());
 }
 
-/// <summary>The settings file, made (or brought up to date) as the server starts.</summary>
+/// <summary>The settings file, made (or brought up to date) as the server starts, and blacklist.json.</summary>
 [Injectable(TypePriority = OnLoadOrder.PostLoad + 44)]
-public sealed class SiegeConfigLoader(SiegeStore store) : IOnLoad
+public sealed class SiegeConfigLoader(SiegeStore store, ISptLogger<SiegeConfigLoader> logger) : IOnLoad
 {
     public Task OnLoadAsync(CancellationToken cancellationToken)
     {
         store.LoadConfig();
+        // And the items they never take, beside it.
+        SiegeBlacklist.Load(text => logger.Info(text), text => logger.Warning(text));
         return Task.CompletedTask;
     }
 }

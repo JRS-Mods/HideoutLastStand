@@ -172,7 +172,7 @@ namespace HideoutSiege
             float y = 110f * unit;
             SiegeUi.Fill(new Rect((w - 26f * unit) / 2f, y, 26f * unit, 2f * unit), new Color(SiegeUi.Red.r, SiegeUi.Red.g, SiegeUi.Red.b, .9f));
             SiegeUi.Text(new Rect(0, y + 5f * unit, w, 18f * unit), top, label, 14f * unit, SiegeUi.Dim);
-            SiegeUi.Text(new Rect(0, y + 22f * unit, w, 34f * unit), number, value, 30f * unit, numberColour);
+            if (!string.IsNullOrEmpty(number)) SiegeUi.Text(new Rect(0, y + 22f * unit, w, 34f * unit), number, value, 30f * unit, numberColour);
             if (!string.IsNullOrEmpty(under)) SiegeUi.Text(new Rect(0, y + 56f * unit, w, 16f * unit), under, label, 12f * unit, SiegeUi.Dim);
         }
 
@@ -261,9 +261,10 @@ namespace HideoutSiege
                         Plugin.ShowCountdown.Value ? SiegeUi.Clock(left) : Loc.T("hud.coming"), between, SiegeUi.Ink);
                     break;
                 case SiegePhase.Fighting:
-                    // Just how many are left (the kills are shown in the breaks), or with that turned off, only that it's on.
+                    // Just how many are left (the kills are shown in the breaks), or with that turned off, only which wave it is:
+                    // that one's on goes without saying.
                     if (Plugin.HostilesLeft.Value) Readout(w, unit, WaveName(), SiegeState.Remaining.ToString(), Loc.T("hud.hostiles"), SiegeUi.Ink);
-                    else Readout(w, unit, WaveName(), Loc.T("hud.underAttack"), null, SiegeUi.Ink);
+                    else Readout(w, unit, WaveName(), null, null, SiegeUi.Ink);
                     break;
                 case SiegePhase.Won:
                     Readout(w, unit, Loc.T("hud.leavingIn"), SiegeUi.Clock(left), Loc.T("hud.leaveNow", Plugin.LeaveKey.Value), new Color(.65f, .92f, .6f, 1f));

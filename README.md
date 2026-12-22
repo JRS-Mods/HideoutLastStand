@@ -81,7 +81,7 @@ The door is whichever one your Security level has: wood, grille or steel. An unb
 
 ## Losing
 
-If you die in the siege, you lose what you carried, as in any raid, and more: while you were down they went through your stash, your weapon racks and your mannequins and took the most valuable things, wherever they were (not money, and not cases with things in them), they wrecked part of your hideout on the way out, and you come round badly hurt (and hungry and thirsty), so you'll want to heal up before your next raid. (The server can spare the stash, or the hideout's levels: see [Settings](#settings).) In the end-of-raid screens, after your experience and before the one to heal up, **Hideout Overrun** shows what they took (and what it was worth), what they wrecked, the state you came round in and what your Security and Medstation did for you; there's a message with it in your mail too.
+If you die in the siege, you lose what you carried, as in any raid, and more: while you were down they went through your stash, your weapon racks and your mannequins and took the most valuable things, wherever they were, money included (but not cases with things in them), they wrecked part of your hideout on the way out, and you come round badly hurt (and hungry and thirsty), so you'll want to heal up before your next raid. (The server can spare the stash, or the hideout's levels: see [Settings](#settings).) In the end-of-raid screens, after your experience and before the one to heal up, **Hideout Overrun** shows what they took (and what it was worth), what they wrecked, the state you came round in and what your Security and Medstation did for you; there's a message with it in your mail too.
 
 ![Hideout Overrun: what they took from your stash, what they wrecked, and the state you came round in](https://raw.githubusercontent.com/JRS-Mods/HideoutLastStand/main/screenshots/gifs/07_overrun_report.png)
 
@@ -261,6 +261,14 @@ How the siege plays, and how often invasions happen, is set on the server, in `S
 | DowngradeStationsOnDefeat | true | Losing a siege knocks a station (or the front door's upgrade) down a level. Off, nothing is. Your own hideout's and the shared one's. |
 | StealFromStashOnDefeat | true | Losing a siege costs things from the stash, weapon racks and mannequins. Off, they're left alone. A hideout nobody defends goes by `UndefendedSharePercent` instead. |
 | StashBoxColumns / StashBoxRows | 10 / 6 | The size of each player's stash box in the siege: how much they can put away. |
+
+**Items they never take.** Beside `config.json` is `blacklist.json`, made when the server starts with the Lega Medal and every case, wallet and organiser (THICC, Medicine, Money, SICC and the rest, by their parent) in it. List item template ids in it, or a parent (base class) id to cover every item of that kind:
+
+```json
+"Items": [ "5c0e874186f7745dc7616606", "5448e54d4bdc2dcc718b4568" ]
+```
+
+Nothing listed is taken when you lose a siege, from a hideout nobody defended, or by the thief; a gun or armour with something listed fitted to it is left whole. Changes count from the next time anything's taken, with no restart needed, and the server's log says if an entry isn't an item id.
 
 ## The security radio
 
