@@ -4,11 +4,28 @@ What changed in each version of Tushonka: Hideout Last Stand, newest first. How 
 
 ## Unreleased
 
-Only the plugin has changed. In co-op, update it on the host (a Fika headless included) as well as on each player's game.
+Update the server mod as well as the plugin. In co-op, update the plugin on the host (a Fika headless included) as well as on each player's game.
+
+### Changed
+
+- **How the siege plays is set on the server.** Difficulty, the time to prepare (and whether it varies), the break between waves, the time to loot after winning, attackers at once, bigger waves in co-op, siege events, objectives, smarter attackers, reinforcements, teammates holding posts, the shutter and charge settings, and the Shared Hideout button are no longer in F12: they're in the server mod's `config.json` (see the README's Settings). They count for every siege on the server, whoever hosts it (a Fika headless used to go by its own settings file), and every game asks as the raid starts. What you'd set in F12 before isn't carried over.
+- **Invasion frequency is the server's.** Players can no longer choose their own in F12: every hideout goes by `Frequency` and the hours in `config.json`. `PlayersSetFrequency` is gone, and so are the hours players had chosen.
+- **No quick return after a defeat.** `HoursAfterDefeat` is gone: after a defeat, as after a win, the next invasion comes a random time between `MinHoursBetween` and `MaxHoursBetween`.
+- **The Shared Hideout is the server's to switch on.** `SharedHideout` in `config.json` (off to begin with) puts its button on everyone's menu, and with it off the server lets nobody in, whatever their game says.
+- **Losing can be made to cost less.** Two more in `config.json`: `DowngradeStationsOnDefeat` (a station or the front door's upgrade knocked down a level) and `StealFromStashOnDefeat` (things taken from the stash, racks and mannequins), both on to begin with. Off, the Hideout Overrun screen and the message say that's been spared. They count for your own hideout's defeat and the shared hideout's.
+- **Built with `HideoutLastStand.csproj`**, which replaces `build.ps1`: `dotnet build HideoutLastStand.csproj` builds every part at once and packs the zip in the SPT folder's layout (`-p:SPTPath=...` for another SPT install, `-p:Install=true` to install it there).
+- **Practice and Endless can be switched off.** `PracticeSieges` and `EndlessSieges` in `config.json` (both on to begin with). Off, its button is gone from everyone's menu, and the server refuses it from a game that hasn't heard yet.
+- **What stays in F12:** the opening cinematic, announcements, volume, your keys, the HUD, the tablet, performance, the last wave sliders, and Invade my hideout now.
+- **New defaults:** 60 seconds to prepare (it no longer varies), three minutes between waves, ten minutes to loot after winning, 5 attackers at once, one charge to blow a shutter, no kill counter, no hostiles left count, and no Shared Hideout button. The keys are F8 to leave after winning, F2 to allow and F3 to decline. Only new settings files get these: ones you already have keep what's in them.
+- **Hostiles left can be shown or hidden.** **Hostiles left** in F12 (HUD) shows the count of attackers still standing during a wave, on the HUD and on the tablet. Off (the default), the HUD says UNDER ATTACK instead. It's your own setting, whoever hosts.
 
 ### Fixed
 
 - **In co-op, the gun you started the siege holding couldn't be used all raid** (#14). Drawing it again, the host refused it ("is currently being modified"), and aiming or firing it threw errors. Your gear was being moved while the host's copy of you was still drawing that gun. Your game now waits for the draw to finish, here and on the host, before it puts the gun away and moves anything. And the host lets go of any item of a player's that it still thinks is being changed 20 seconds on, so nothing stays stuck like that.
+- **Endless on a Fika headless stopped after a set number of waves.** The headless never knew which siege you'd started: it ran your endless (or practice) as the invasion's waves. It now gets it from the server with your hideout. And in an endless it hosts, your leave key in a break ends the siege for everyone, with the waves held counted towards your best, as the host's would.
+- **With Fika's revive on, a downed player couldn't be revived in a siege.** Looking at them gave no "Revive": the siege's own prompts cleared the game's answer before deciding they had nothing to say about a downed player, and Fika's answer went with it. Only what the siege answers for is touched now.
+- **Leaving with Fika's extract key and the siege's leave key on the same key** (Fika's is F8) asked the raid to end twice when you were downed or dead, and the second went wrong partway. The second is skipped now.
+- **The server mod's `config.json` wasn't there to change until a game had asked the server about a siege.** It's written as the server starts now, with every setting, and the server's log says where.
 
 ## 1.0.4 (13 December 2026)
 

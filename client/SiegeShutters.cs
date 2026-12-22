@@ -921,7 +921,7 @@ namespace HideoutSiege
             int front = Front != null ? All.IndexOf(Front) : -1;
             if (why == "breach" && front >= 0 && Drop(front)) Plugin.Log.LogInfo("[siege] The front door's breached: its shutter comes down.");
             // Without the camera alarm nothing else works them for you: they're worked by hand.
-            if (Time.time >= alarmQuietUntil && HideoutCopy.Unlocked(SiegeUnlocks.CameraAlarm) && Plugin.AlarmShutters.Value)
+            if (Time.time >= alarmQuietUntil && HideoutCopy.Unlocked(SiegeUnlocks.CameraAlarm) && SiegeRules.AlarmShutters)
             {
                 alarmQuietUntil = Time.time + 25f;
                 for (int i = 0; i < All.Count; i++) Drop(i);
@@ -953,7 +953,7 @@ namespace HideoutSiege
             if (All.Count == 0) return;
             string state = inHideout ? hideoutState : SiegeState.Get("shutters");
             var (hits, blows) = inHideout ? (none, none) : HitsShown();
-            float seconds = Mathf.Max(.2f, Plugin.ShutterSeconds?.Value ?? 2f);
+            float seconds = Mathf.Max(.2f, SiegeRules.ShutterSeconds);
             for (int i = 0; i < All.Count && i < rigs.Count; i++)
             {
                 var s = All[i];
@@ -1186,7 +1186,7 @@ namespace HideoutSiege
             return (hitsShown, blowsShown);
         }
 
-        private static int Charges => Mathf.Clamp(Plugin.ShutterCharges?.Value ?? 2, 1, 9);
+        private static int Charges => Mathf.Clamp(SiegeRules.ShutterCharges, 1, 9);
 
         /// <summary>On the host: shot through (they'd no charges left). It goes, in every game, as if it had been blown.</summary>
         internal static void GiveWay(Transform shutter)

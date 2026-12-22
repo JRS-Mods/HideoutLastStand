@@ -1,0 +1,147 @@
+<!--
+  Builds the whole mod and packs it: dist\HideoutLastStand-<version>.zip, laid out as it goes into the SPT folder
+  (BepInEx\plugins\HideoutSiege and SPT_Runtime\user\mods\HideoutSiege.Server).
+
+    dotnet build HideoutLastStand.csproj                          builds and packs, against F:\SPT
+    dotnet build HideoutLastStand.csproj -p:SPTPath="D:\SPT"      against another SPT folder
+    dotnet build HideoutLastStand.csproj -p:Install=true          and installs it there too
+
+  The client plugin and the server mod build side by side; then the Fika link and the AI layer (each against the plugin it
+  links to, and only where their mod is in the SPT folder: Fika, or BigBrain), side by side. The dev harness (dev\) isn't
+  part of the mod and isn't built here.
+  Not an SDK project: it compiles nothing itself, so none of the source under it is taken for its own.
+-->
+<Project DefaultTargets="Build">
+
+  <PropertyGroup>
+    <SPTPath Condition="'$(SPTPath)' == ''">C:\Users\Haze_of_dream\AppData\Roaming\SPT 4.1.6</SPTPath>
+    <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+    <Install Condition="'$(Install)' == ''">false</Install>
+    <Python Condition="'$(Python)' == ''">python</Python>
+
+    <PluginName>HideoutSiege</PluginName>
+    <ServerName>HideoutSiege.Server</ServerName>
+    <Root>$(MSBuildThisFileDirectory)</Root>
+    <Dist>$(Root)dist\</Dist>
+    <Stage>$(Dist)stage\</Stage>
+    <PluginStage>$(Stage)BepInEx\plugins\$(PluginName)\</PluginStage>
+    <ServerStage>$(Stage)SPT_Runtime\user\mods\$(ServerName)\</ServerStage>
+    <ModProperties>Configuration=$(Configuration);SPTPath=$(SPTPath)</ModProperties>
+
+    <!-- Each link is built only where the mod it links to is in the SPT folder (switched on or off). -->
+    <HaveFika Condition="Exists('$(SPTPath)\BepInEx\plugins\Fika\Fika.Core.dll') Or Exists('$(SPTPath)\_mods_disabled\BepInEx\plugins\Fika\Fika.Core.dll')">true</HaveFika>
+    <HaveBigBrain Condition="Exists('$(SPTPath)\BepInEx\plugins\DrakiaXYZ-BigBrain.dll') Or Exists('$(SPTPath)\_mods_disabled\BepInEx\plugins\DrakiaXYZ-BigBrain.dll')">true</HaveBigBrain>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Built first, side by side. -->
+    <ModProject Include="$(Root)client\$(PluginName).csproj" />
+    <ModProject Include="$(Root)server\$(ServerName).csproj" />
+    <!-- Built after, side by side: each references the plugin's own dll. -->
+    <LinkProject Include="$(Root)fika\$(PluginName).Fika.csproj" Condition="'$(HaveFika)' == 'true'" />
+    <LinkProject Include="$(Root)brains\$(PluginName).Brains.csproj" Condition="'$(HaveBigBrain)' == 'true'" />
+  </ItemGroup>
+
+  <!-- dotnet build restores first, then builds. -->
+  <Target Name="Restore">
+    <MSBuild Projects="@(ModProject);@(LinkProject)" Targets="Restore" Properties="$(ModProperties)" BuildInParallel="true" />
+  </Target>
+
+  <Target Name="Build" DependsOnTargets="CheckSetup;BuildMods;Pack;InstallMod" />
+
+  <Target Name="Rebuild" DependsOnTargets="Clean;Build" />
+
+  <Target Name="Clean">
+    <MSBuild Projects="@(ModProject);@(LinkProject)" Targets="Clean" Properties="$(ModProperties)" BuildInParallel="true" />
+    <RemoveDir Directories="$(Stage)" />
+  </Target>
+
+  <Target Name="CheckSetup">
+    <Error Condition="!Exists('$(SPTPath)\BepInEx\core\BepInEx.dll')" Text="$(SPTPath) doesn't look like an SPT folder (no BepInEx\core\BepInEx.dll). Give yours with -p:SPTPath=..." />
+    <Warning Condition="'$(HaveFika)' != 'true'" Text="Fika.Core.dll not found in $(SPTPath): packing without the Fika link." />
+    <Warning Condition="'$(HaveBigBrain)' != 'true'" Text="DrakiaXYZ-BigBrain.dll not found in $(SPTPath): packing without the AI layer." />
+    <!-- A setting's name with a character BepInEx refuses (= \ " ' [ ] or a tab or newline) throws in the plugin's Awake, and
+         everything after it (the patches, the rest of the settings) is never set up: caught here, before anything's built. -->
+    <Exec Command="&quot;$(Python)&quot; &quot;$(Root)tools\checks\config_names.py&quot; &quot;$(Root)client&quot; &quot;$(Root)fika&quot; &quot;$(Root)dev&quot;" IgnoreStandardErrorWarningFormat="true" />
+    <!-- The words, a file for each language, against the code that asks for them. -->
+    <Exec Command="&quot;$(Python)&quot; &quot;$(Root)tools\locales\check.py&quot;" WorkingDirectory="$(Root)" IgnoreStandardErrorWarningFormat="true" />
+  </Target>
+
+  <Target Name="BuildMods">
+    <MSBuild Projects="@(ModProject)" Targets="Build" Properties="$(ModProperties)" BuildInParallel="true" />
+    <MSBuild Projects="@(LinkProject)" Targets="Build" Properties="$(ModProperties)" BuildInParallel="true" Condition="'@(LinkProject)' != ''" />
+  </Target>
+
+  <Target Name="Pack">
+    <XmlPeek XmlInputPath="$(Root)client\$(PluginName).csproj" Query="/Project/PropertyGroup/Version/text()">
+      <Output TaskParameter="Result" PropertyName="ModVersion" />
+    </XmlPeek>
+    <PropertyGroup>
+      <Zip>$(Dist)HideoutLastStand-$(ModVersion).zip</Zip>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <PluginFile Include="$(Root)client\bin\$(Configuration)\$(PluginName).dll;$(Root)README.md;$(Root)LICENSE.txt" />
+      <PluginFile Include="$(Root)fika\bin\$(Configuration)\$(PluginName).Fika.dll" Condition="'$(HaveFika)' == 'true'" />
+      <PluginFile Include="$(Root)brains\bin\$(Configuration)\$(PluginName).Brains.dll" Condition="'$(HaveBigBrain)' == 'true'" />
+      <Sound Include="$(Root)assets\sounds\*.wav" />
+      <!-- The motion sensor's model stays in assets but isn't packed: sensors were taken out before 1.0.0. -->
+      <Model Include="$(Root)assets\models\*" Exclude="$(Root)assets\models\sensor*" />
+      <!-- The siege's area icons (tools\icons\make_icons.py makes them). Without them the mod draws its own. -->
+      <Icon Include="$(Root)assets\icons\area_*.png" />
+      <ClientLocale Include="$(Root)locales\client\*.json" />
+      <!-- The tablet's film of the break-in, where there is one, and how the siege's rooms are furnished (tools\rooms). -->
+      <Video Include="$(Root)assets\video\*" />
+      <Rooms Include="$(Root)assets\rooms\*" />
+      <ServerFile Include="$(Root)server\bin\$(Configuration)\$(ServerName).dll;$(Root)LICENSE.txt" />
+      <ServerLocale Include="$(Root)locales\server\*.json" />
+    </ItemGroup>
+    <Error Condition="'@(Sound)' == ''" Text="No sounds in assets\sounds (tools\make_sounds.py makes them)." />
+    <Error Condition="'@(Model)' == ''" Text="No charge model in assets\models (tools\charge\make_charge.ps1 makes it)." />
+    <Error Condition="!Exists('%(PluginFile.FullPath)')" Text="Missing %(PluginFile.FullPath): did its build fail?" />
+    <Error Condition="!Exists('%(ServerFile.FullPath)')" Text="Missing %(ServerFile.FullPath): did its build fail?" />
+
+    <RemoveDir Directories="$(Stage)" />
+    <Copy SourceFiles="@(PluginFile)" DestinationFolder="$(PluginStage)" />
+    <Copy SourceFiles="@(Sound)" DestinationFolder="$(PluginStage)sounds" />
+    <Copy SourceFiles="@(Model)" DestinationFolder="$(PluginStage)models" />
+    <Copy SourceFiles="@(Icon)" DestinationFolder="$(PluginStage)icons" />
+    <Copy SourceFiles="@(ClientLocale)" DestinationFolder="$(PluginStage)locales" />
+    <Copy SourceFiles="@(Video)" DestinationFolder="$(PluginStage)video" />
+    <Copy SourceFiles="@(Rooms)" DestinationFolder="$(PluginStage)rooms" />
+    <Copy SourceFiles="@(ServerFile)" DestinationFolder="$(ServerStage)" />
+    <Copy SourceFiles="@(ServerLocale)" DestinationFolder="$(ServerStage)locales" />
+    <!-- No asset bundles: the tablet looks like the Signal Jammer (server\SiegeTabletItem.cs), and nothing asks for the model
+         in assets\bundles. Handed to the game anyway, every game downloads and keeps 2.8 MB it never uses. -->
+
+    <ZipDirectory SourceDirectory="$(Stage)" DestinationFile="$(Zip)" Overwrite="true" />
+    <Message Importance="high" Text="Packed $(Zip)" />
+  </Target>
+
+  <Target Name="InstallMod" Condition="'$(Install)' == 'true'">
+    <!-- Not over a running game or server: their files are in use. -->
+    <Exec Command="tasklist /FI &quot;IMAGENAME eq EscapeFromTarkov.exe&quot; | %SystemRoot%\System32\findstr.exe /I EscapeFromTarkov.exe &gt;NUL" IgnoreExitCode="true" StandardOutputImportance="low">
+      <Output TaskParameter="ExitCode" PropertyName="GameRunning" />
+    </Exec>
+    <Exec Command="tasklist /FI &quot;IMAGENAME eq SPT.Server.exe&quot; | %SystemRoot%\System32\findstr.exe /I SPT.Server.exe &gt;NUL" IgnoreExitCode="true" StandardOutputImportance="low">
+      <Output TaskParameter="ExitCode" PropertyName="ServerRunning" />
+    </Exec>
+    <Error Condition="'$(GameRunning)' == '0'" Text="The game is running: close it before installing, or leave out -p:Install=true." />
+    <Error Condition="'$(ServerRunning)' == '0'" Text="The SPT server is running: close it before installing, or leave out -p:Install=true." />
+
+    <PropertyGroup>
+      <InstalledServer>$(SPTPath)\SPT_Runtime\user\mods\$(ServerName)</InstalledServer>
+    </PropertyGroup>
+    <!-- Left by older versions: the siege's own rooms for Hideout Extensions (the new areas go into rooms you've built), the
+         tablet's model from a build that still handed it out, and the old shutter's curtain from before the rolling one. -->
+    <RemoveDir Directories="$(InstalledServer)\hideoutextensions;$(InstalledServer)\bundles" />
+    <Delete Files="$(InstalledServer)\bundles.json;$(SPTPath)\BepInEx\plugins\$(PluginName)\models\shutter_door.mesh" />
+
+    <ItemGroup>
+      <Staged Include="$(Stage)**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(Staged)" DestinationFiles="@(Staged->'$(SPTPath)\%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Message Importance="high" Text="Installed to $(SPTPath)" />
+  </Target>
+
+</Project>

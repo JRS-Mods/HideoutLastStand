@@ -42,6 +42,6 @@ rm -f "$DECOR"; [ -f "$KEEP/decor.json" ] && cp "$KEEP/decor.json" "$DECOR"
 rm -rf "$SERVERMOD/shared"; [ -d "$KEEP/shared" ] && cp -r "$KEEP/shared" "$SERVERMOD/shared"
 rm -f $SPT/BepInEx/config/*.shared.json; cp "$KEEP/sharedcfg/"*.shared.json $SPT/BepInEx/config/ 2>/dev/null
 rm -rf $SPT/BepInEx/plugins/HideoutSiege.Dev
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'D:\Tushonka - Hideout Siege\build.ps1' 2>&1 | grep -E " error |Installed|failed"
+dotnet build 'D:\Tushonka - Hideout Siege\HideoutLastStand.csproj' -p:Install=true -nologo 2>&1 | grep -E " error |Installed|failed"
 cmp -s "$KEEP/profile.json" "$PROFILE" && cmp -s "$KEEP/config.cfg" "$CFG" && diff -rq "$KEEP/pitres" "$PITRES" >/dev/null && for f in "$KEEP/sharedcfg/"*.shared.json; do cmp -s "$f" "$SPT/BepInEx/config/$(basename "$f")" || exit 1; done && rm -rf "$KEEP" && echo "Profile, settings, PIT's data and the shared folder are back as they were."
 grep -aE "Exception|\[Error" dev/last_test_pithire.log | cut -c1-240 | head -10

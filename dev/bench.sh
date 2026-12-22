@@ -48,7 +48,7 @@ mv "$T/client" $SPT/BepInEx/plugins/Fika && mv "$T/server" $SPT/SPT_Runtime/user
 mv "$T/HideoutSiege.Fika.dll" $SPT/BepInEx/plugins/HideoutSiege/ 2>/dev/null
 rmdir "$T"
 rm -rf $SPT/BepInEx/plugins/HideoutSiege.Dev
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'D:\Tushonka - Hideout Siege\build.ps1' 2>&1 | grep -E "error|Installed|failed"
+dotnet build 'D:\Tushonka - Hideout Siege\HideoutLastStand.csproj' -p:Install=true -nologo 2>&1 | grep -E "error|Installed|failed"
 cmp -s "$KEEP/profile.json" "$PROFILE" && cmp -s "$KEEP/config.cfg" "$CFG" && cmp -s "$KEEP/Graphics.ini" "$GFX" && [ -d $SPT/BepInEx/plugins/Fika ] && rm -rf "$KEEP" && echo "Profile, settings, graphics and Fika are back as they were."
 echo "--- results"
 grep -a "\[bench\]" "dev/last_bench_$LABEL.log" | cut -d']' -f2- | cut -c1-900

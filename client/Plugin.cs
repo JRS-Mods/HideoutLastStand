@@ -29,15 +29,11 @@ namespace HideoutSiege
         /// <summary>Whether this is Unity's own thread (where Time and the scene can be asked).</summary>
         internal static bool OnMainThread => System.Threading.Thread.CurrentThread.ManagedThreadId == mainThread;
         internal static ConfigEntry<bool> Cinematic, Announcements;
-        internal static ConfigEntry<float> Volume, PrepTime, WaveDelay, LootTime, ShutterSeconds;
-        internal static ConfigEntry<int> MaxAlive, MorePerPlayer, ShutterCharges, ChargesPerWave;
+        internal static ConfigEntry<float> Volume;
         internal static ConfigEntry<KeyCode> LeaveKey, AllowKey, DeclineKey, CamModeKey, PreviewKey;
         internal static ConfigEntry<KeyboardShortcut> TabletKey;
-        internal static ConfigEntry<bool> TriggerNow, SharedButton;
-        internal static ConfigEntry<bool> ShowCountdown, KillCounter, BreachMarkers, CamBlips, CamBeep, CarrierMarker, AlarmShutters, VaryPrep, Reinforcements, SiegeEvents, SmarterAttackers, Objectives, TeammatesHold;
-        internal static ConfigEntry<SiegeDifficulty> Difficulty;
-        internal static ConfigEntry<SiegeFrequency> Frequency;
-        internal static ConfigEntry<float> MinHours, MaxHours;
+        internal static ConfigEntry<bool> TriggerNow;
+        internal static ConfigEntry<bool> ShowCountdown, KillCounter, HostilesLeft, BreachMarkers, CamBlips, CamBeep, CarrierMarker;
         internal static ConfigEntry<bool> LeanShadows, LeanBodies, LeanAnimators, LeanReflections;
         internal static ConfigEntry<SiegeLeanPreset> LeanPreset;
         internal static ConfigEntry<int> LeanLights;
@@ -56,28 +52,7 @@ namespace HideoutSiege
             Cinematic = Config.Bind("Siege", "Opening cinematic", true, Describe("Siege", "openingCinematic"));
             Announcements = Config.Bind("Siege", "Announcements", true, Describe("Siege", "announcements"));
             Volume = Config.Bind("Siege", "Volume", .8f, Describe("Siege", "volume", new AcceptableValueRange<float>(0f, 1f)));
-            PrepTime = Config.Bind("Siege", "Seconds to prepare", 60f, Describe("Siege", "secondsToPrepare", new AcceptableValueRange<float>(10f, 300f), advanced: true));
-            WaveDelay = Config.Bind("Siege", "Seconds between waves", 25f, Describe("Siege", "secondsBetweenWaves", new AcceptableValueRange<float>(0f, 180f), advanced: true));
-            MaxAlive = Config.Bind("Siege", "Attackers at once", 7, Describe("Siege", "attackersAtOnce", new AcceptableValueRange<int>(1, 20), advanced: true));
-            MorePerPlayer = Config.Bind("Siege", "Bigger waves per extra player (%)", 50, Describe("Siege", "biggerWavesPerExtraPlayer", new AcceptableValueRange<int>(0, 200), advanced: true));
             LastWaveShares.Bind(Config);
-            LootTime = Config.Bind("Siege", "Seconds to loot after winning", 60f, Describe("Siege", "secondsToLootAfterWinning", new AcceptableValueRange<float>(10f, 900f), advanced: true));
-            Difficulty = Config.Bind("Siege", "Difficulty", SiegeDifficulty.Normal, Describe("Siege", "difficulty"));
-            Frequency = Config.Bind("Siege", "Invasion frequency", SiegeFrequency.Server, Describe("Siege", "invasionFrequency"));
-            MinHours = Config.Bind("Siege", "Custom frequency: fewest hours between", 1f, Describe("Siege", "customMinHours", new AcceptableValueRange<float>(.25f, 48f), advanced: true));
-            MaxHours = Config.Bind("Siege", "Custom frequency: most hours between", 3f, Describe("Siege", "customMaxHours", new AcceptableValueRange<float>(.25f, 48f), advanced: true));
-            Frequency.SettingChanged += (_, __) => SiegeBackend.FrequencyChanged();
-            MinHours.SettingChanged += (_, __) => { if (Frequency.Value == SiegeFrequency.Custom) SiegeBackend.FrequencyChanged(); };
-            MaxHours.SettingChanged += (_, __) => { if (Frequency.Value == SiegeFrequency.Custom) SiegeBackend.FrequencyChanged(); };
-            VaryPrep = Config.Bind("Siege", "Preparation time varies", true, Describe("Siege", "preparationTimeVaries", null, advanced: true));
-            SiegeEvents = Config.Bind("Siege", "Siege events", true, Describe("Siege", "siegeEvents", null, advanced: true));
-            Objectives = Config.Bind("Siege", "Objectives", true, Describe("Siege", "objectives", null, advanced: true));
-            SmarterAttackers = Config.Bind("Siege", "Smarter attackers", true, Describe("Siege", "smarterAttackers", null, advanced: true));
-            TeammatesHold = Config.Bind("Siege", "Teammates hold posts", true, Describe("Siege", "teammatesHold", null, advanced: true));
-            Reinforcements = Config.Bind("Siege", "Reinforcements", true, Describe("Siege", "reinforcements", null, advanced: true));
-            ShutterCharges = Config.Bind("Siege", "Charges to blow a shutter", 2, Describe("Siege", "chargesToBlowAShutter", new AcceptableValueRange<int>(1, 5), advanced: true));
-            ChargesPerWave = Config.Bind("Siege", "Breaching charges a wave", 4, Describe("Siege", "breachingChargesAWave", new AcceptableValueRange<int>(1, 20), advanced: true));
-            ShutterSeconds = Config.Bind("Siege", "Seconds for a shutter to roll", 2f, Describe("Siege", "secondsForAShutterToRoll", new AcceptableValueRange<float>(.5f, 8f), advanced: true));
             var presetShown = Describe("Performance", "leanPreset");
             if (presetShown.Tags != null && presetShown.Tags.Length > 0 && presetShown.Tags[0] is ConfigurationManagerAttributes first) first.Order = 10;
             LeanPreset = Config.Bind("Performance", "Preset", SiegeLeanPreset.Balanced, presetShown);
@@ -90,20 +65,18 @@ namespace HideoutSiege
             LeanReflections = Config.Bind("Performance", "Reflections drawn once", true, Describe("Performance", "leanReflections", null, advanced: true));
             SiegeLean.BindPresets();
             ShowCountdown = Config.Bind("HUD", "Wave countdown", true, Describe("HUD", "waveCountdown"));
-            KillCounter = Config.Bind("HUD", "Kill counter", true, Describe("HUD", "killCounter"));
+            KillCounter = Config.Bind("HUD", "Kill counter", false, Describe("HUD", "killCounter"));
+            HostilesLeft = Config.Bind("HUD", "Hostiles left", false, Describe("HUD", "hostilesLeft"));
             BreachMarkers = Config.Bind("HUD", "Breach markers", true, Describe("HUD", "breachMarkers"));
             CamBlips = Config.Bind("HUD", "Camera blips", true, Describe("HUD", "cameraBlips"));
             CamBeep = Config.Bind("HUD", "Camera blip beep", true, Describe("HUD", "cameraBlipBeep"));
             CarrierMarker = Config.Bind("HUD", "Stolen gun marker", true, Describe("HUD", "stolenGunMarker"));
-            AlarmShutters = Config.Bind("Siege", "Shutters drop on an alarm", true, Describe("Siege", "shuttersDropOnAlarm", null, advanced: true));
-            LeaveKey = Config.Bind("Siege", "Leave key", KeyCode.F10, Describe("Siege", "leaveKey"));
-            AllowKey = Config.Bind("Siege", "Allow key", KeyCode.F7, Describe("Siege", "allowKey", null, advanced: true));
-            DeclineKey = Config.Bind("Siege", "Decline key", KeyCode.F8, Describe("Siege", "declineKey", null, advanced: true));
+            LeaveKey = Config.Bind("Siege", "Leave key", KeyCode.F8, Describe("Siege", "leaveKey"));
+            AllowKey = Config.Bind("Siege", "Allow key", KeyCode.F2, Describe("Siege", "allowKey", null, advanced: true));
+            DeclineKey = Config.Bind("Siege", "Decline key", KeyCode.F3, Describe("Siege", "declineKey", null, advanced: true));
             TabletKey = Config.Bind("Tablet", "Open tablet shortcut", new KeyboardShortcut(KeyCode.T, KeyCode.LeftControl), Describe("Tablet", "tabletKey"));
             CamModeKey = Config.Bind("Tablet", "Camera mode key", KeyCode.F5, Describe("Tablet", "cameraModeKey", null, advanced: true));
             PreviewKey = Config.Bind("Tablet", "Camera preview key", KeyCode.F6, Describe("Tablet", "cameraPreviewKey", null, advanced: true));
-            SharedButton = Config.Bind("Siege", "Shared Hideout button", true, Describe("Siege", "sharedHideoutButton", null, advanced: true));
-            SharedButton.SettingChanged += (_, __) => SharedHideout.OfferChanged();
             TriggerNow = Config.Bind("Testing", "Invade my hideout now", false, Describe("Testing", "invadeMyHideoutNow", null, advanced: true));
             TriggerNow.SettingChanged += (_, __) =>
             {
@@ -256,6 +229,8 @@ namespace HideoutSiege
             else if (SiegeState.Phase == SiegePhase.Intermission && SiegeLauncher.IsEndless && Input.GetKeyDown(LeaveKey.Value))
             {
                 if (SiegeDirector.Instance != null) SiegeDirector.Instance.LeaveEndless();
+                // A headless's siege: nobody's at the headless to end it, so the one who started it does, for everyone.
+                else if (Net.IsClient && SiegeOwner.IsMe) Net.Act("leaveEndless");
                 else SiegeExit.Leave(ExitStatus.Survived);
             }
         }

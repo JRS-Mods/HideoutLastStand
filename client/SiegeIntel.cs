@@ -25,7 +25,7 @@ namespace HideoutSiege
             {
                 int waves = DefenceRating.Waves(tier, seed).Length;
                 if (SiegeGas.Planned(seed, tier)) lines.Add(Loc.T("intel.gas"));
-                if (Plugin.SiegeEvents.Value)
+                if (SiegeRules.SiegeEvents)
                     foreach (var e in SiegeEvents.Roll(waves, seed).OrderBy(e => e.Value))
                     {
                         switch (e.Key)
@@ -35,7 +35,7 @@ namespace HideoutSiege
                             case SiegeEvents.Kind.Silent: lines.Add(Loc.T("intel.silent", e.Value + 1)); break;
                         }
                     }
-                if (Plugin.SmarterAttackers.Value)
+                if (SiegeRules.SmarterAttackers)
                     for (int w = 2; w < waves; w++)
                         if (Saboteur(seed, w)) { lines.Add(Loc.T("intel.saboteur", w + 1)); break; }
             }

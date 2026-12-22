@@ -257,12 +257,13 @@ namespace HideoutSiege
                 case SiegePhase.Intermission:
                     // Endless: a break is the time to leave, and that's what's said under it; otherwise the kills so far.
                     string between = SiegeLauncher.IsEndless ? Loc.T("hud.leaveNow", Plugin.LeaveKey.Value) : KillLine();
-                    Readout(w, unit, Plugin.ShowCountdown.Value ? Loc.T("hud.waveIn", WaveName()) : WaveName(),
+                    Readout(w, unit, Plugin.ShowCountdown.Value ? Loc.T("hud.intermission") : WaveName(),
                         Plugin.ShowCountdown.Value ? SiegeUi.Clock(left) : Loc.T("hud.coming"), between, SiegeUi.Ink);
                     break;
                 case SiegePhase.Fighting:
-                    // Just how many are left: the kills are shown in the breaks.
-                    Readout(w, unit, WaveName(), SiegeState.Remaining.ToString(), Loc.T("hud.hostiles"), SiegeUi.Ink);
+                    // Just how many are left (the kills are shown in the breaks), or with that turned off, only that it's on.
+                    if (Plugin.HostilesLeft.Value) Readout(w, unit, WaveName(), SiegeState.Remaining.ToString(), Loc.T("hud.hostiles"), SiegeUi.Ink);
+                    else Readout(w, unit, WaveName(), Loc.T("hud.underAttack"), null, SiegeUi.Ink);
                     break;
                 case SiegePhase.Won:
                     Readout(w, unit, Loc.T("hud.leavingIn"), SiegeUi.Clock(left), Loc.T("hud.leaveNow", Plugin.LeaveKey.Value), new Color(.65f, .92f, .6f, 1f));

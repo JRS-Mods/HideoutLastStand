@@ -187,7 +187,7 @@ namespace HideoutSiege
         {
             try
             {
-                var status = Newtonsoft.Json.JsonConvert.DeserializeObject<SiegeStatus>(SPT.Common.Http.RequestHandler.PostJson(SiegeIds.RouteState, SiegeBackend.Hello));
+                var status = SiegeBackend.ReadStatus(SPT.Common.Http.RequestHandler.PostJson(SiegeIds.RouteState, SiegeBackend.Hello));
                 serverKnown = status != null && status.Known;
                 return status != null && status.NextSeed > 0 ? status.NextSeed : (int?)null;
             }

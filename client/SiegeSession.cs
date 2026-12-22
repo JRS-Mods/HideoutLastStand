@@ -38,6 +38,8 @@ namespace HideoutSiege
                 SiegeBotCapPatch.Check();
                 SiegeHud.Black = 1f;
                 SiegeSounds.Hush(true);
+                // How the siege plays, as the server has it: every game, as the host's director doesn't say it all.
+                Plugin.Instance.StartCoroutine(SiegeRules.Ask());
                 SiegeCharge.Load();
                 SiegeDefences.Load();
                 Plugin.Instance.StartCoroutine(StopWaitingInTheDark());
@@ -212,6 +214,9 @@ namespace HideoutSiege
             raid++;
         }
 
+        /// <summary>Which raid this is, counted: a wait begun in one knows when it's over.</summary>
+        internal static int Raid => raid;
+
         // How long the game gets to take you out before it's taken to have got stuck partway.
         private const float StuckAfter = 40f;
         private static readonly System.Reflection.FieldInfo Dragging = AccessTools.Field(typeof(EFT.UI.ItemUiContext), "_dragItemContext");
@@ -236,6 +241,14 @@ namespace HideoutSiege
             var world = Singleton<GameWorld>.Instance;
             string exitName = status == ExitStatus.Survived ? Loc.T("exit.defended") : null;
             var game = Singleton<AbstractGame>.Instance as BaseLocalGame<EftGamePlayerOwner>;
+            // Already on its way out: Fika's own extract key (F8 unless changed) ends the raid for someone it counts as dead
+            // or downed, and with the leave key on the same key both went. Asking again tore at what Fika had begun
+            // ("Could not find CoopHandler!").
+            if (game != null && (game.Status == GameStatus.Stopping || game.Status == GameStatus.Stopped))
+            {
+                Plugin.Log.LogInfo($"[siege] The raid's already ending ({game.Status}): not asked again.");
+                yield break;
+            }
             try
             {
                 if (game == null) { Plugin.Log.LogWarning("[siege] No game to leave."); yield break; }
@@ -323,6 +336,8 @@ namespace HideoutSiege
         // shared hideout yet.
         public SiegeBrief Other;
         public bool OtherShared;
+        // How the siege plays (the server's config.json).
+        public SiegeRulesSaid Rules;
     }
 
     public sealed class SiegeBrief
@@ -337,6 +352,8 @@ namespace HideoutSiege
         public List<SiegeWreckedPart> Wrecked = new List<SiegeWreckedPart>();
         public double Health, Energy, Hydration;
         public int Security, Medstation, Tier, MostTaken;
+        // The server's set that losing takes nothing from the stash (StashSafe), or knocks nothing down a level (LevelsSafe).
+        public bool StashSafe, LevelsSafe;
         // Empty for a lost siege; "declined" or "away" for a hideout nobody defended, and the share of its worth they took.
         public string Kind;
         public double Share;
@@ -385,24 +402,15 @@ namespace HideoutSiege
     /// <summary>The mod's conversation with its server half.</summary>
     internal static class SiegeBackend
     {
-        /// <summary>
-        /// What the game says of itself with each question: its language, so the server answers in it, and how often you
-        /// want your hideout invaded (none for the server's own).
-        /// </summary>
-        internal static string Hello
-        {
-            get
-            {
-                var (min, max) = SiegeFrequencies.Hours();
-                return JsonConvert.SerializeObject(new { Loc.Language, MinHours = min, MaxHours = max });
-            }
-        }
+        /// <summary>What the game says of itself with each question: its language, so the server answers in it.</summary>
+        internal static string Hello => JsonConvert.SerializeObject(new { Loc.Language });
 
-        /// <summary>The invasion frequency's been changed (F12): the server's told now, and the menu's countdown follows.</summary>
-        internal static void FrequencyChanged()
+        /// <summary>An invasion status, as the server sent it: with how the siege plays, which the game takes from it.</summary>
+        internal static SiegeStatus ReadStatus(string json)
         {
-            Fire(SiegeIds.RouteState, Hello);
-            MenuAlert.Refresh();
+            var status = string.IsNullOrEmpty(json) ? null : JsonConvert.DeserializeObject<SiegeStatus>(json);
+            if (status?.Rules != null) SiegeRules.Apply(status.Rules);
+            return status;
         }
 
         internal static async Task<SiegeStatus> GetStatus()
@@ -410,7 +418,7 @@ namespace HideoutSiege
             try
             {
                 string json = await Task.Run(() => RequestHandler.PostJson(SiegeIds.RouteState, SiegeBackend.Hello));
-                return JsonConvert.DeserializeObject<SiegeStatus>(json);
+                return ReadStatus(json);
             }
             catch (Exception e)
             {
@@ -977,15 +985,29 @@ namespace HideoutSiege
             if (!away)
             {
                 if (repaint) SiegeUi.Fill(new Rect(x + hair, ry, w - 2f * hair, hair), new Color(1f, 1f, 1f, .07f * fade));
-                float fy = ry + pad * .75f, third = (w - 2f * pad - 2f * gap) / 3f;
-                var practice = new Rect(x + pad, fy, third, foot - 4f * unit);
-                var endless = new Rect(practice.xMax + gap, fy, third, practice.height);
-                var board = new Rect(endless.xMax + gap, fy, third, practice.height);
+                // Practice and endless only if the server has them on: the cards there are share the row. One the server's
+                // just switched off has its panel shut. The hidden ones' buttons are still made (nowhere), so the ones after
+                // keep their place in the GUI's count.
+                bool canPractice = SiegeRules.Practice, canEndless = SiegeRules.Endless;
+                if ((picking == SiegeLauncher.Practice && !canPractice) || (picking == SiegeLauncher.Endless && !canEndless)) { picking = null; pickList = false; }
+                int cards = 1 + (canPractice ? 1 : 0) + (canEndless ? 1 : 0);
+                float fy = ry + pad * .75f, each = (w - 2f * pad - (cards - 1) * gap) / cards, ownH = foot - 4f * unit, cx = x + pad;
+                Rect Card(bool on)
+                {
+                    if (!on) return new Rect(-10f, -10f, 0f, 0f);
+                    var r = new Rect(cx, fy, each, ownH);
+                    cx += each + gap;
+                    return r;
+                }
+                var practice = Card(canPractice);
+                var endless = Card(canEndless);
+                var board = Card(true);
                 string best = status.EndlessBest > 0 ? Loc.T("menu.endlessBest", status.EndlessBest) : Loc.T("hud.endless");
                 // The board's of the hideout the status is: your own outside the shared hideout.
                 string intel = !inShared && status.Known ? SiegeThreatBoard.Leader(status) : null;
                 foreach (var (rect, text, id) in new[] { (practice, Loc.T("menu.practice"), "practice"), (endless, best, "endless"), (board, intel != null ? Loc.T("menu.boardWho", intel) : Loc.T("board.title"), "board") })
                 {
+                    if (rect.width <= 0f) continue;
                     // The one whose hideout's being picked stays lit.
                     float h = Hover(id, rect.Contains(mouse) || picking == id);
                     if (!repaint) continue;
@@ -1003,8 +1025,8 @@ namespace HideoutSiege
                 // Asked again as it opens: polled every few minutes, it showed the last siege only after a trip into the shared
                 // hideout and back (a player's report).
                 if (GUI.Button(board, GUIContent.none, GUIStyle.none)) { SiegeThreatBoard.Open = true; picking = null; nextPoll = 0f; }
-                else if (GUI.Button(practice, GUIContent.none, GUIStyle.none)) Pick(SiegeLauncher.Practice, inShared);
-                else if (GUI.Button(endless, GUIContent.none, GUIStyle.none)) Pick(SiegeLauncher.Endless, inShared);
+                else if (GUI.Button(practice, GUIContent.none, GUIStyle.none) && canPractice) Pick(SiegeLauncher.Practice, inShared);
+                else if (GUI.Button(endless, GUIContent.none, GUIStyle.none) && canEndless) Pick(SiegeLauncher.Endless, inShared);
             }
             else picking = null;
             SiegeUiShield.Cover("card", card);
