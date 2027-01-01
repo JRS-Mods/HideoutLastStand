@@ -62,7 +62,7 @@ public sealed class SiegeLocation(LocationTable locations, LocaleTable locales, 
         b.RequiredPlayerLevelMin = 0;
         b.RequiredPlayerLevelMax = 100;
 
-        b.Events = new LocationEvents();
+        b.Events = new LocationEvents { Halloween2024 = null! };
         slot.Base = b;
         // The siege's map and each player's stash box in it, in every language (English where the mod has no words for one).
         foreach (var (language, table) in locales.Global)

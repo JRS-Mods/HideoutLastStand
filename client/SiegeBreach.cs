@@ -9,6 +9,8 @@ using HarmonyLib;
 using UnityEngine;
 using UnityEngine.AI;
 using Object = UnityEngine.Object;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
@@ -382,9 +384,9 @@ namespace HideoutSiege
         {
             try
             {
-                if (Singleton<Systems.Effects.Effects>.Instantiated)
+                if (Singleton<Il2CppSystems.Effects.Effects>.Instantiated)
                 {
-                    var effects = Singleton<Systems.Effects.Effects>.Instance;
+                    var effects = Singleton<Il2CppSystems.Effects.Effects>.Instance;
                     effects.EmitGrenade(effect, at, Vector3.up);
                     if (full) effects.EmitGrenade(effect, at + Vector3.up * .3f, Vector3.up);
                 }
@@ -441,7 +443,7 @@ namespace HideoutSiege
             // Dust, debris and smoke, thrown the way the blast goes: through what the charge is on.
             bool wall = SiegeEntries.IsTunnelCharge(at);
             Vector3 toward = wall ? -SiegeEntries.TunnelOut : door != null ? Centre(door) - at : defence != null ? defence.position - at : Vector3.zero;
-            SiegeBlastLook.Burst(at, toward, wall, wall ? SiegeEntries.WallLook : null);
+            SiegeBlastLook.Burst(at, toward, wall);
             // Before the door or barricade goes: whoever's behind it is shielded by it.
             Wound(at);
             SiegeEntries.Blasted(at);
@@ -633,7 +635,7 @@ namespace HideoutSiege
                 try
                 {
                     // Not there yet the moment someone spawns, so this keeps trying until it is.
-                    var culling = Traverse.Create(player).Field("botPlayerCulling").GetValue<BasePlayerCulling>();
+                    var culling = (player as LocalPlayer)?.botPlayerCulling;
                     if (culling == null) continue;
                     culling.SetMode(BasePlayerCulling.EMode.Visible);
                     // Other people in a co-op raid have a second culling object of Fika's, with the same problem.
@@ -689,15 +691,16 @@ namespace HideoutSiege
     }
 
     // A bot's decisions tick separately from the rest of it. Left running, its patrol orders fight the walk on the camera.
-    [HarmonyPatch(typeof(AICoreAgent<BotLogicDecision>), nameof(AICoreAgent<BotLogicDecision>.Update))]
-    internal static class WaitingBrainsPatch
+    internal sealed class WaitingBrainsPatch : ModulePatch
     {
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(AICoreAgent<BotLogicDecision>), nameof(AICoreAgent<BotLogicDecision>.Update));
+
         // The brains of everyone waiting or on a scripted walk, gathered once a frame: every bot's brain asks, and each went
         // through both lists.
         private static readonly HashSet<AICoreAgent<BotLogicDecision>> held = new HashSet<AICoreAgent<BotLogicDecision>>();
         private static int heldFrame = -1, heldFrom = -1;
 
-        [HarmonyPrefix]
+        [PatchPrefix]
         private static bool Prefix(AICoreAgent<BotLogicDecision> __instance)
         {
             // Every bot's thinking in every raid comes through here: nothing to look through outside a siege, or once they're all in.
@@ -723,9 +726,10 @@ namespace HideoutSiege
     }
 
     // Attackers staged at the door don't think until it goes up: they aren't told about you, and the director walks them.
-    [HarmonyPatch(typeof(BotOwner), nameof(BotOwner.UpdateManual))]
-    internal static class WaitingBotsPatch
+    internal sealed class WaitingBotsPatch : ModulePatch
     {
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(BotOwner), nameof(BotOwner.UpdateManual));
+
         // A bot waiting to start does so once it's on the floor the siege's bots walk; one that isn't is moved to one of its
         // zone's spawn points, and the siege's zone has none. PIT Fireteams' teammates come in by you, just off that floor,
         // and never started: one that isn't on it is put on the nearest bit of it.
@@ -776,7 +780,7 @@ namespace HideoutSiege
                 // loaded (with only a knife he'd never start, and PIT takes him away after 8 seconds).
                 if (SiegeCompat.PitFollower(bot.GetPlayer)) SiegeBarracks.GiveSpare(bot.Profile);
                 var gear = bot.Profile.GetAllPrefabPaths(false).ToArray();
-                await Comfort.Common.Singleton<ObjectsFactory>.Instance.LoadBundlesAndCreatePools(ObjectsFactory.PoolsCategory.Raid, ObjectsFactory.AssemblyType.Local, gear, Diz.Jobs.JobYieldPriority.General, null, ObjectsFactory.DefaultCancellationToken);
+                await Comfort.Common.Singleton<ObjectsFactory>.Instance.LoadBundlesAndCreatePools(ObjectsFactory.PoolsCategory.Raid, ObjectsFactory.AssemblyType.Local, gear.ToIl2CppList(), Diz.Jobs.JobYieldPriority.General, null, ObjectsFactory.DefaultCancellationToken).AsManaged();
                 if (bot == null || bot.GetPlayer == null || bot.WeaponManager.IsReady) return;
                 // A gun, not just the first thing to hand: with only a knife a bot never counts as ready, and never starts.
                 EFT.InventoryLogic.Weapon gun = null;
@@ -790,7 +794,7 @@ namespace HideoutSiege
             catch (System.Exception e) { Plugin.Log.LogWarning($"[siege] Couldn't arm a {who} that couldn't start: {e.Message}"); }
         }
 
-        [HarmonyPrefix]
+        [PatchPrefix]
         private static bool Prefix(BotOwner __instance)
         {
             if (__instance.BotState == EBotState.PreActive && SiegeLauncher.InSiege)
@@ -816,19 +820,21 @@ namespace HideoutSiege
     }
 
     // The same for its legs on the physics step: left running, they'd cancel the walk on the camera.
-    [HarmonyPatch(typeof(BotOwner), nameof(BotOwner.FixedUpdate))]
-    internal static class WaitingBotsPhysicsPatch
+    internal sealed class WaitingBotsPhysicsPatch : ModulePatch
     {
-        [HarmonyPrefix]
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(BotOwner), nameof(BotOwner.FixedUpdate));
+
+        [PatchPrefix]
         private static bool Prefix(BotOwner __instance) => !SiegeDirector.Waiting.Contains(__instance) || SiegeDirector.Breachers.Contains(__instance);
     }
 
     // A door with its shutter down, after every other answer (Hideout Extensions answers for its own doors): it says the
     // shutter's down and offers to raise it, not to open the door into it. In the hideout and a siege alike.
-    [HarmonyPatch(typeof(InteractionContextHelper), nameof(InteractionContextHelper.GetAvailableActions), new[] { typeof(GamePlayerOwner), typeof(IInteractive) })]
-    internal static class ShutterDoorPatch
+    internal sealed class ShutterDoorPatch : ModulePatch
     {
-        [HarmonyPostfix]
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(InteractionContextHelper), nameof(InteractionContextHelper.GetAvailableActions), new[] { typeof(GamePlayerOwner), typeof(IInteractive) });
+
+        [PatchPostfix]
         [HarmonyPriority(Priority.Last)]
         private static void Postfix(GamePlayerOwner owner, IInteractive interactive, ref EFT.UI.AvailableInteractionState __result)
         {
@@ -847,10 +853,11 @@ namespace HideoutSiege
     // The same goes for a lamp or radio (an Appliance), whose real handler only exists for the hideout, and a shooting range
     // control has no handler at all and throws. The real hideout never gets here, but a siege does.
     // There's nothing to do with any of them in a siege, apart from the generator's switch.
-    [HarmonyPatch(typeof(InteractionContextHelper), nameof(InteractionContextHelper.GetAvailableActions), new[] { typeof(GamePlayerOwner), typeof(IInteractive) })]
-    internal static class StationInteractionPatch
+    internal sealed class StationInteractionPatch : ModulePatch
     {
-        [HarmonyPrefix]
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(InteractionContextHelper), nameof(InteractionContextHelper.GetAvailableActions), new[] { typeof(GamePlayerOwner), typeof(IInteractive) });
+
+        [PatchPrefix]
         private static bool Prefix(GamePlayerOwner owner, IInteractive interactive, ref EFT.UI.AvailableInteractionState __result)
         {
             // A shutter's switch in the hideout: it rolls up and down there to show.
@@ -866,8 +873,10 @@ namespace HideoutSiege
                 return false;
             }
             if (!SiegeLauncher.InSiege) return true;
-            __result = null;
-            if (interactive is Appliance || interactive is EFT.Hideout.ShootingRange.InteractiveShootingRange) return false;
+            // The answer's only touched for what's answered here. Every prefix runs, even after one has said to skip the
+            // game's own: blanking it first wiped another's answer for something else (Fika's "Revive" on a downed player,
+            // so nobody could be revived in a siege).
+            if (interactive is Appliance || interactive is EFT.Hideout.ShootingRange.InteractiveShootingRange) { __result = null; return false; }
             // The Surveillance room's desk, or a monitor: the console, as at the Security station (and a monitor's which camera it shows).
             if (interactive is SiegeRoomDesk roomDesk)
             {
@@ -902,8 +911,8 @@ namespace HideoutSiege
                 {
                     Actions = new List<EFT.UI.InteractionAction>
                     {
-                        new EFT.UI.InteractionAction { Name = Loc.T("prompt.restoreVents"), Action = () => { Net.Act("vents"); owner.Player.UpdateInteractionCast(); } },
-                    },
+                        new EFT.UI.InteractionAction { Name = Loc.T("prompt.restoreVents"), Action = new System.Action(() => { Net.Act("vents"); owner.Player.UpdateInteractionCast(); }) },
+                    }.ToIl2CppList(),
                 };
                 return false;
             }
@@ -926,33 +935,37 @@ namespace HideoutSiege
                         new EFT.UI.InteractionAction
                         {
                             Name = SiegeGenerator.ActionName,
-                            Action = () =>
+                            Action = new System.Action(() =>
                             {
                                 SiegeGenerator.Flip();
                                 owner.Player.UpdateInteractionCast();
-                            },
+                            }),
                         },
-                    },
+                    }.ToIl2CppList(),
                 };
+                return false;
             }
+            // A station's part with nothing to do in a siege.
+            __result = null;
             return false;
         }
     }
 
     // A raid keeps its scene list loaded through one asset system and the real hideout loads it through another, which
     // refuses a file that's already open: so the hideout would load forever after a siege. Let go of it first.
-    [HarmonyPatch(typeof(ModernLoadScenesFromPreset), nameof(ModernLoadScenesFromPreset.Load))]
-    internal static class HideoutAfterSiegePatch
+    internal sealed class HideoutAfterSiegePatch : ModulePatch
     {
-        [HarmonyPrefix]
-        private static void Prefix(ResourceKey preset)
+        // Where the hideout's scene list is loaded from (ModernLoadScenesFromPreset.Load is a copy inside it).
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(TarkovApplication.HideoutController.HideoutGameLoader), nameof(TarkovApplication.HideoutController.HideoutGameLoader.LoadHideoutMap));
+
+        [PatchPrefix]
+        private static void Prefix()
         {
             try
             {
-                if (!string.Equals(preset.path, SiegeIds.HideoutPreset, StringComparison.OrdinalIgnoreCase)) return;
                 if (!(EFT.Assets.Manager is EFT.AssetsManager.AssetsManager manager)) return;
-                if (manager.BundlesManager.FindBundle(preset.path) == null) return;
-                manager.UnloadBundle(preset.path, false);
+                if (manager.BundlesManager.FindBundle(SiegeIds.HideoutPreset) == null) return;
+                manager.UnloadBundle(SiegeIds.HideoutPreset, false);
                 Plugin.Log.LogInfo("[siege] Released the siege's scene list so the hideout can load.");
             }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't release the siege's scene list: " + e); }

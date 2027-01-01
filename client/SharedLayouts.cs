@@ -5,9 +5,10 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using HarmonyLib;
-using Newtonsoft.Json;
-using SPT.Common.Http;
+using System.Text.Json.Serialization;
+using SPTushonka.Common.Http;
 using UnityEngine;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
@@ -48,7 +49,6 @@ namespace HideoutSiege
         // Every plugin has loaded by now.
         internal static void Patch()
         {
-            var harmony = new Harmony(Plugin.Id + ".shared");
             // Hideout Extensions: its areas' layout and floor plans. Everything it keeps for the profile goes by this id.
             try
             {
@@ -56,7 +56,7 @@ namespace HideoutSiege
                 var method = type == null ? null : AccessTools.Method(type, "ProfileId");
                 if (method != null)
                 {
-                    harmony.Patch(method, postfix: new HarmonyMethod(typeof(SharedLayouts), nameof(ExtensionsId)));
+                    new ExtensionsIdPatch(method).Enable();
                     Plugin.Log.LogInfo("[siege] shared: Hideout Extensions' layout and plans are the shared hideout's while you're in it.");
                 }
                 else if (type != null) Plugin.Log.LogWarning("[siege] shared: Hideout Extensions has changed (no ProfileId): its layout won't be shared.");
@@ -69,7 +69,7 @@ namespace HideoutSiege
                 var method = type == null ? null : AccessTools.Method(type, "KeptIn");
                 if (method != null)
                 {
-                    harmony.Patch(method, prefix: new HarmonyMethod(typeof(SharedLayouts), nameof(InteriorsFile)));
+                    new InteriorsFilePatch(method).Enable();
                     interiors = type;
                     Plugin.Log.LogInfo("[siege] shared: Hideout Interiors' decorations are the shared hideout's while you're in it.");
                 }
@@ -85,9 +85,25 @@ namespace HideoutSiege
             if (Active && !string.IsNullOrEmpty(__result)) __result = Id;
         }
 
+        private sealed class ExtensionsIdPatch : TargetedPatch
+        {
+            internal ExtensionsIdPatch(MethodBase target) : base(target) { }
+
+            [PatchPostfix]
+            private static void Postfix(ref string __result) => ExtensionsId(ref __result);
+        }
+
         private static void InteriorsFile(ref string id)
         {
             if (Active && !string.IsNullOrEmpty(id)) id = Id;
+        }
+
+        private sealed class InteriorsFilePatch : TargetedPatch
+        {
+            internal InteriorsFilePatch(MethodBase target) : base(target) { }
+
+            [PatchPrefix]
+            private static void Prefix(ref string id) => InteriorsFile(ref id);
         }
 
         /// <summary>This mod's own rooms file's profile: the shared one's, while you're in it.</summary>
@@ -114,7 +130,7 @@ namespace HideoutSiege
             try
             {
                 string body = RequestHandler.PostJson(SiegeIds.RouteSharedFiles, "{}");
-                var answer = string.IsNullOrEmpty(body) ? null : JsonConvert.DeserializeObject<FilesAnswer>(body);
+                var answer = string.IsNullOrEmpty(body) ? null : Json.Read<FilesAnswer>(body);
                 var served = answer?.Files ?? new Dictionary<string, string>();
                 int written = 0;
                 lock (known)
@@ -248,7 +264,7 @@ namespace HideoutSiege
             {
                 long asked = clock.ElapsedTicks;
                 string body = RequestHandler.PostJson(SiegeIds.RouteSharedFiles, "{}");
-                var answer = string.IsNullOrEmpty(body) ? null : JsonConvert.DeserializeObject<FilesAnswer>(body);
+                var answer = string.IsNullOrEmpty(body) ? null : Json.Read<FilesAnswer>(body);
                 if (answer?.Files == null) throw new Exception("no answer");
                 var written = new List<string>();
                 var kept = new List<string>();
@@ -346,7 +362,7 @@ namespace HideoutSiege
                 try
                 {
                     var files = Own(profileId);
-                    string body = JsonConvert.SerializeObject(new { Files = files });
+                    string body = Json.Write(new { Files = files });
                     if (body == ownSent) return;
                     RequestHandler.PostJson(SiegeIds.RouteSharedOwn, body);
                     ownSent = body;
@@ -422,7 +438,7 @@ namespace HideoutSiege
                     if (known.TryGetValue(name, out string was) && was == content) return;
                     known[name] = content;
                 }
-                RequestHandler.PostJson(SiegeIds.RouteSharedFile, JsonConvert.SerializeObject(new { Name = name, Content = content }));
+                RequestHandler.PostJson(SiegeIds.RouteSharedFile, Json.Write(new { Name = name, Content = content }));
                 Plugin.Log.LogInfo($"[siege] shared: sent {name} ({content.Length} characters) to the server.");
             }
             catch (Exception e) { Plugin.Log.LogWarning($"[siege] shared: couldn't send {name}: {e.Message}"); }
@@ -440,8 +456,8 @@ namespace HideoutSiege
         private static bool Whole(string content)
         {
             if (string.IsNullOrWhiteSpace(content)) return false;
-            try { Newtonsoft.Json.Linq.JToken.Parse(content); return true; }
-            catch (JsonException) { return false; }
+            try { Json.Parse(content); return true; }
+            catch (System.Text.Json.JsonException) { return false; }
         }
     }
 }

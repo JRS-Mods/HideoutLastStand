@@ -129,14 +129,16 @@ public sealed class SiegeOwners(ProfileHelper profiles, ISptLogger<SiegeOwners> 
     }
 
     /// <summary>
-    /// For a headless: the hideout of the player it's hosting for, with their profile id. For anyone else, nothing: their
-    /// own game knows their hideout.
+    /// For a headless: the hideout of the player it's hosting for, with their profile id, and which siege they started
+    /// (an endless or a practice, of their own hideout or the shared one: their game said so, not the headless's). For
+    /// anyone else, nothing: their own game knows their hideout.
     /// </summary>
     public object? Owner(string session)
     {
         if (!hosting.TryGetValue(session, out var owner)) return null;
+        string mode = SiegePlayModes.Of(owner), place = SiegePlayModes.OwnInShared(owner) ? SiegePlayModes.Shared : "";
         if (layouts.TryGetValue(owner, out var kept) && DateTime.UtcNow - kept.When < Fresh)
-            return new { ProfileId = owner, kept.Layout.Levels, kept.Layout.Surfaces, kept.Layout.Copies };
+            return new { ProfileId = owner, kept.Layout.Levels, kept.Layout.Surfaces, kept.Layout.Copies, Mode = mode, Place = place };
         // Their game didn't say (an older siege, or the raid wasn't started from the alert): what the server knows.
         var pmc = profiles.GetPmcProfile(new SPTarkov.Server.Core.Models.Common.MongoId(owner));
         if (pmc is null) return null;
@@ -144,6 +146,6 @@ public sealed class SiegeOwners(ProfileHelper profiles, ISptLogger<SiegeOwners> 
         foreach (var area in pmc.Hideout?.Areas ?? [])
             levels[((int)area.Type).ToString()] = area.Level ?? 0;
         logger.Warning($"Hideout Last Stand: {owner}'s game didn't say what their hideout looks like, so the headless gets their stations from the server only (no walls or other mods' rooms and things).");
-        return new { ProfileId = owner, Levels = levels, Surfaces = new Dictionary<string, string>(), Copies = new Dictionary<string, string> { [DoorKey] = DoorUpgrades.Level(pmc).ToString() } };
+        return new { ProfileId = owner, Levels = levels, Surfaces = new Dictionary<string, string>(), Copies = new Dictionary<string, string> { [DoorKey] = DoorUpgrades.Level(pmc).ToString() }, Mode = mode, Place = place };
     }
 }

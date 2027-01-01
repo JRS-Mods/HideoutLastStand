@@ -45,7 +45,7 @@ internal static class SiegeSmokeKit
             if (free is not null)
             {
                 inv.Add(new Item { Id = new MongoId(), Template = new MongoId(grenade), ParentId = pocketsId, SlotId = free,
-                    Location = new ItemLocation { X = 0, Y = 0, R = ItemRotation.Horizontal, IsSearched = true } });
+                    Location = new ItemLocationOrIndex(new ItemLocation { X = 0, Y = 0, R = ItemRotation.Horizontal, IsSearched = true }) });
                 return true;
             }
         }

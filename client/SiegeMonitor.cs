@@ -5,10 +5,13 @@ using System.Linq;
 using Comfort.Common;
 using EFT;
 using HarmonyLib;
-using Newtonsoft.Json;
+using System.Text.Json.Serialization;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
@@ -184,14 +187,14 @@ namespace HideoutSiege
             if (file == choicesFile) return choices;
             choicesFile = file;
             choices = new Dictionary<string, string>();
-            try { if (file != null && File.Exists(file)) choices = JsonConvert.DeserializeObject<Dictionary<string, string>>(File.ReadAllText(file)) ?? choices; }
+            try { if (file != null && File.Exists(file)) choices = Json.Read<Dictionary<string, string>>(File.ReadAllText(file)) ?? choices; }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't read which camera each screen shows: " + e.Message); }
             return choices;
         }
 
         private static void Save()
         {
-            try { if (choicesFile != null) File.WriteAllText(choicesFile, JsonConvert.SerializeObject(choices, Formatting.Indented)); }
+            try { if (choicesFile != null) File.WriteAllText(choicesFile, Json.Write(choices, true)); }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't keep which camera each screen shows: " + e.Message); }
         }
 
@@ -497,7 +500,7 @@ namespace HideoutSiege
                 if (console != null)
                     foreach (var a in console.Actions)
                     {
-                        if (a.Name == Loc.T("console.cameras")) { var open = a.Action; a.Action = () => { if (shows != null) SiegeCctvView.Want(shows); open(); }; }
+                        if (a.Name == Loc.T("console.cameras")) { var open = a.Action; a.Action = new System.Action(() => { if (shows != null) SiegeCctvView.Want(shows); open?.Invoke(); }); }
                         actions.Add(a);
                     }
             }
@@ -509,17 +512,17 @@ namespace HideoutSiege
                 {
                     Name = !ready ? Loc.T("console.camerasNotBuilt") : count == 0 ? Loc.T("console.camerasNone") : Loc.T("console.cameras"),
                     Disabled = !ready || count == 0,
-                    Action = () => { watch(); owner.Player.UpdateInteractionCast(); },
+                    Action = new System.Action(() => { watch(); owner.Player.UpdateInteractionCast(); }),
                 });
             }
             if (monitor != null && built && cams.Count > 0)
             {
                 string now = shows == null ? Loc.T("screen.inTurn") : Loc.T("cam.number", (cams.IndexOf(shows) + 1).ToString("00"));
-                actions.Add(new EFT.UI.InteractionAction { Name = Loc.T("screen.next", now), Action = () => { Step(monitor); owner.Player.UpdateInteractionCast(); } });
+                actions.Add(new EFT.UI.InteractionAction { Name = Loc.T("screen.next", now), Action = new System.Action(() => { Step(monitor); owner.Player.UpdateInteractionCast(); }) });
                 if (shows != null)
-                    actions.Add(new EFT.UI.InteractionAction { Name = Loc.T("screen.allInTurn"), Action = () => { Choose(monitor, null); owner.Player.UpdateInteractionCast(); } });
+                    actions.Add(new EFT.UI.InteractionAction { Name = Loc.T("screen.allInTurn"), Action = new System.Action(() => { Choose(monitor, null); owner.Player.UpdateInteractionCast(); }) });
             }
-            return actions.Count == 0 ? null : new EFT.UI.AvailableInteractionState { Actions = actions };
+            return actions.Count == 0 ? null : new EFT.UI.AvailableInteractionState { Actions = actions.ToIl2CppList() };
         }
 
         private static void Stop()
@@ -542,19 +545,20 @@ namespace HideoutSiege
     /// ("Switch to" showed instead). Where the look meets an area's box, it carries on to one of this mod's own boxes behind
     /// it, within reach. Anything else it meets first (a door, loot) keeps it.
     /// </summary>
-    [HarmonyPatch(typeof(GameWorld), nameof(GameWorld.FindInteractable))]
-    internal static class LookThroughAreaPatch
+    internal sealed class LookThroughAreaPatch : ModulePatch
     {
-        private static int mask = -1;
-        private static readonly RaycastHit[] hits = new RaycastHit[16];
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(GameWorld), nameof(GameWorld.FindInteractable));
 
-        [HarmonyPostfix]
-        private static void Postfix(GameWorld __instance, Ray ray, ref RaycastHit hit, ref GameObject __result)
+        private static int mask = -1;
+        private static readonly Il2CppStructArray<RaycastHit> hits = new Il2CppStructArray<RaycastHit>(16);
+
+        [PatchPostfix]
+        private static void Postfix(Ray ray, ref RaycastHit hit, ref GameObject __result)
         {
             try
             {
-                // Asked every frame you look at something, in every raid: only the hideout and a siege have these.
-                if (__result == null || !(__instance is HideoutGameWorld || SiegeLauncher.InSiege)) return;
+                // Asked every frame you look at something, in every raid: only a siege has these.
+                if (__result == null || !SiegeLauncher.InSiege) return;
                 if (__result.GetComponentInParent<EFT.Hideout.IHideoutAreaWrapper>() == null) return;
                 if (mask < 0) mask = LayerMask.GetMask("Interactive");
                 float reach = EFTHardSettings.Instance.LOOT_RAYCAST_DISTANCE + EFTHardSettings.Instance.BEHIND_CAST;

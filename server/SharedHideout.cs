@@ -439,7 +439,7 @@ public sealed partial class SharedHideout(SaveServer saves, ProfileHelper profil
 
     public EnterResult Enter(MongoId session, string? from = null)
     {
-        if (!patched) return new EnterResult(false, "off", 0, [], "");
+        if (!patched || !Store.SharedHideoutOn) return new EnterResult(false, "off", 0, [], "");
         RacksMayHaveChanged();
         if (SiegeOwners.IsHeadless(session.ToString())) return new EnterResult(false, "headless", 0, [], "");
         var full = profiles.GetFullProfile(session);
@@ -487,7 +487,7 @@ public sealed partial class SharedHideout(SaveServer saves, ProfileHelper profil
         {
             if ((area.Level ?? 0) < 1 || area.Type == HideoutAreas.Stash) continue;
             var db = hideoutTable.Areas.FirstOrDefault(a => a.Type == area.Type);
-            if (db?.Stages is null || !db.Stages.TryGetValue((area.Level ?? 0).ToString(), out var stage) || stage.Container is not { } container || container.IsEmpty) continue;
+            if (db?.Stages is null || !db.Stages.TryGetValue((area.Level ?? 0).ToString(), out var stage) || stage.Container is not { IsEmpty: false } container) continue;
             string key = ((int)area.Type).ToString();
             if (pmc.Inventory.HideoutAreaStashes.TryGetValue(key, out var had))
             {

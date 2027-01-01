@@ -2,15 +2,7 @@
 
 ## Before you start
 
-1. **Update the Fika server.** The installed 2.4.0 server is too old for the 2.4.6 client, so Fika closes the game on launch. Run this once in PowerShell, with the game and server closed:
-
-   ```powershell
-   & "D:\Tushonka - Hideout Siege\tools\update-fika-server.ps1"
-   ```
-
-   If it won't run, install `Fika.Server.Release.2.4.2.zip` from the Fika-Server-CSharp releases page by hand.
-
-2. **Log in as `siegedev`** in the launcher. Your three real profiles won't load while their mods are parked. `siegedev` is a copy of `us2` with the modded items removed, full hideout, and an AK, armour and a rig.
+1. **Log in as `siegedev`** in the launcher. Your three real profiles won't load while their mods are parked. `siegedev` is a copy of `us2` with the modded items removed, full hideout, and an AK, armour and a rig.
 
 ## What to try
 
@@ -97,7 +89,7 @@
 - [ ] The beep, static, siren and explosion sound right. This hasn't been heard yet, because all testing was muted.
 - [ ] Fighting feels fair: try it with real gear and see whether attackers are too fast, too many, or too quiet.
 - [ ] Bodies can be looted, and what you take is kept after leaving.
-- [ ] Winning gives a minute to loot ("Loot them..." line), F10 leaves sooner, and no reward message arrives from Prapor.
+- [ ] Winning gives the server's time to loot (ten minutes unless config.json says otherwise; "Loot them..." line), F8 leaves sooner, and no reward message arrives from Prapor.
 - [ ] Stash station: Open stash shows an empty grid called Stash. Put loot in, win or lose: it's in your real stash afterwards, with nothing doubled. With a full stash, what doesn't fit comes by system message.
 - [ ] Take a backpack from a gear stand, fill it, drop it, fill another: after the raid that loot is in your stash and the bags are still on your stands.
 - [ ] Lose a Black Division siege: several things taken (4 at Security 3), and Hideout Overrun has a "Wrecked in your hideout" section (Security, Vents or Illumination down a level, or the front door's top upgrade). The hideout shows it at the lower level.

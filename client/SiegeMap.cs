@@ -8,6 +8,8 @@ using HarmonyLib;
 using UnityEngine;
 using UnityEngine.AI;
 using Object = UnityEngine.Object;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
@@ -104,7 +106,7 @@ namespace HideoutSiege
                 var target = AccessTools.Field(type, "target");
                 var pose = AccessTools.Method(type, "Pose");
                 if (angle != null && target != null && pose != null)
-                    foreach (var door in Object.FindObjectsOfType(type))
+                    foreach (var door in Object.FindObjectsOfType(type.ToIl2Cpp()))
                     {
                         angle.SetValue(door, 95f);
                         target.SetValue(door, 95f);
@@ -135,7 +137,7 @@ namespace HideoutSiege
             catch (Exception e) { Plugin.Log.LogWarning("[map] Couldn't open Hideout Extensions' doors: " + e.Message); }
         }
 
-        private sealed class OpenedLeaf : MonoBehaviour { }
+        private sealed class OpenedLeaf : MonoBehaviour { public OpenedLeaf(System.IntPtr pointer) : base(pointer) { } }
 
         // Which of Hideout Extensions' rooms the attackers can walk to from the main room, and which they can't.
         private static void LogRoomsReached()
@@ -364,8 +366,8 @@ namespace HideoutSiege
                 tris.AddRange(new[] { n, n + 1, n + 2, n, n + 2, n + 3, n, n + 2, n + 1, n, n + 3, n + 2 });
             }
             var mesh = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
-            mesh.SetVertices(verts);
-            mesh.SetTriangles(tris, 0);
+            mesh.SetVertices(verts.ToIl2CppList());
+            mesh.SetTriangles(tris.ToArray(), 0);
             mesh.RecalculateBounds();
 
             var settings = NavMesh.GetSettingsByIndex(0);
@@ -379,13 +381,32 @@ namespace HideoutSiege
             settings.tileSize = 128;
             settings.minRegionArea = .5f;
             var sources = new List<NavMeshBuildSource> { new NavMeshBuildSource { shape = NavMeshBuildSourceShape.Mesh, sourceObject = mesh, transform = Matrix4x4.identity, area = 0 } };
-            var data = NavMeshBuilder.BuildNavMeshData(settings, sources, Area, Vector3.zero, Quaternion.identity);
+            var data = NavMeshBuilder.BuildNavMeshData(settings, sources.ToIl2CppList(), Area, Vector3.zero, Quaternion.identity);
             if (data != null) navInstance = NavMesh.AddNavMeshData(data);
 
             Walkable.Clear();
             Walkable.AddRange(cells.Values);
-            var tri = NavMesh.CalculateTriangulation();
-            Plugin.Log.LogInfo($"[map] Walked {cells.Count} floor cells ({cells.Count * Cell * Cell:F0} m2). NavMesh verts={tri.vertices.Length} tris={tri.indices.Length / 3}");
+            Plugin.Log.LogInfo($"[map] Walked {cells.Count} floor cells ({cells.Count * Cell * Cell:F0} m2). NavMesh {(data != null ? "built" : "not built")}.");
+        }
+
+        /// <summary>The walked floor as triangles, two to a cell (this game's Unity can't hand the navmesh over as them).</summary>
+        internal static (Vector3[] vertices, int[] indices) WalkedTriangles()
+        {
+            var vertices = new Vector3[Walkable.Count * 4];
+            var indices = new int[Walkable.Count * 6];
+            const float half = Cell / 2f;
+            for (int i = 0; i < Walkable.Count; i++)
+            {
+                var p = Walkable[i];
+                vertices[i * 4] = new Vector3(p.x - half, p.y, p.z - half);
+                vertices[i * 4 + 1] = new Vector3(p.x + half, p.y, p.z - half);
+                vertices[i * 4 + 2] = new Vector3(p.x + half, p.y, p.z + half);
+                vertices[i * 4 + 3] = new Vector3(p.x - half, p.y, p.z + half);
+                int v = i * 4, t = i * 6;
+                indices[t] = v; indices[t + 1] = v + 1; indices[t + 2] = v + 2;
+                indices[t + 3] = v; indices[t + 4] = v + 2; indices[t + 5] = v + 3;
+            }
+            return (vertices, indices);
         }
 
         private static (int, int, int) Key(Vector3 p) => (Mathf.RoundToInt(p.x / Cell), Mathf.RoundToInt(p.y / .5f), Mathf.RoundToInt(p.z / Cell));
@@ -415,13 +436,13 @@ namespace HideoutSiege
         private static BotZone BuildZone()
         {
             var zone = Make<BotZone>("BotZoneSiege");
-            zone.SpawnPointMarkers = new List<SpawnPointMarker>();
+            zone.SpawnPointMarkers = new List<SpawnPointMarker>().ToIl2CppList();
             zone.UnSpawnPoints = Array.Empty<UnspawnPoint>();
             zone.PatrolWays = Array.Empty<PatrolWay>();
             zone.Modifier = new BotLocationModifier();
 
             var holder = Object.FindObjectOfType<AICorePointHolder>() ?? Make<AICorePointHolder>("AICorePointHolder");
-            if (holder.CorePoints == null) holder.CorePoints = new List<AICorePoint>();
+            if (holder.CorePoints == null) holder.CorePoints = new List<AICorePoint>().ToIl2CppList();
             Core = Make<AICorePoint>("SiegeCore");
             Core.transform.position = Vector3.zero;
             Core.SetIds(1, 1);
@@ -438,7 +459,7 @@ namespace HideoutSiege
 
             var way = Make<PatrolWay>("SiegePatrol", zone.transform);
             way.PatrolType = PatrolType.patrolling;
-            way.Points = new List<PatrolPoint>();
+            way.Points = new List<PatrolPoint>().ToIl2CppList();
             int id = 900000;
             foreach (Vector3 p in PatrolPositions())
             {
@@ -463,7 +484,7 @@ namespace HideoutSiege
         /// </summary>
         private static void Subs(PatrolPoint point, Vector3 at)
         {
-            if (point.subPoints == null) point.subPoints = new List<PatrolPoint>();
+            if (point.subPoints == null) point.subPoints = new List<PatrolPoint>().ToIl2CppList();
             for (int k = 0; k < 10; k++)
             {
                 float turn = k * 36f * Mathf.Deg2Rad, far = 1.1f + (k % 2) * .7f;
@@ -495,7 +516,7 @@ namespace HideoutSiege
             var collider = marker.gameObject.AddComponent<SphereCollider>();
             collider.isTrigger = true;
             collider.radius = 1f;
-            AccessTools.Field(typeof(SpawnPointMarker), "_collider")?.SetValue(marker, collider);
+            marker._collider = collider;
             marker.BotZone = zone;
             zone.SpawnPointMarkers.Add(marker);
             return marker;
@@ -546,25 +567,25 @@ namespace HideoutSiege
             Built.Add(covers.gameObject);
             foreach (var c in new Component[] { covers.Voxels, covers.Patrols, covers.AIManualPointsHolder, covers.AICorePointsHolder, covers.AIMinesPositions, covers.AIDangerPlacesHolder, covers.AIPlaceInfoHolder })
                 if (c != null && !Built.Contains(c.gameObject)) Built.Add(c.gameObject);
-            if (covers.AIManualPointsHolder.ManualPoints == null) covers.AIManualPointsHolder.ManualPoints = new List<GroupPoint>();
-            if (covers.AICorePointsHolder.CorePoints == null) covers.AICorePointsHolder.CorePoints = new List<AICorePoint>();
+            if (covers.AIManualPointsHolder.ManualPoints == null) covers.AIManualPointsHolder.ManualPoints = new List<GroupPoint>().ToIl2CppList();
+            if (covers.AICorePointsHolder.CorePoints == null) covers.AICorePointsHolder.CorePoints = new List<AICorePoint>().ToIl2CppList();
             var patrols = covers.Patrols;
-            if (patrols.ContainerLootPoints == null) patrols.ContainerLootPoints = new List<AILootPoint>();
-            if (patrols.SimpleLootPoints == null) patrols.SimpleLootPoints = new List<AILootPoint>();
-            if (patrols.ExfiltrationPoints == null) patrols.ExfiltrationPoints = new List<AIExfiltrationPoint>();
-            if (patrols.LootPointClusters == null) patrols.LootPointClusters = new List<AILootPointsCluster>();
-            if (covers.AIPlaceInfoHolder.Places == null) covers.AIPlaceInfoHolder.Places = new List<AIPlaceInfo>();
-            if (covers.Points == null) covers.Points = new List<GroupPoint>();
+            if (patrols.ContainerLootPoints == null) patrols.ContainerLootPoints = new List<AILootPoint>().ToIl2CppList();
+            if (patrols.SimpleLootPoints == null) patrols.SimpleLootPoints = new List<AILootPoint>().ToIl2CppList();
+            if (patrols.ExfiltrationPoints == null) patrols.ExfiltrationPoints = new List<AIExfiltrationPoint>().ToIl2CppList();
+            if (patrols.LootPointClusters == null) patrols.LootPointClusters = new List<AILootPointsCluster>().ToIl2CppList();
+            if (covers.AIPlaceInfoHolder.Places == null) covers.AIPlaceInfoHolder.Places = new List<AIPlaceInfo>().ToIl2CppList();
+            if (covers.Points == null) covers.Points = new List<GroupPoint>().ToIl2CppList();
             covers.Points.Clear();
-            if (covers.Ways == null) covers.Ways = new List<GroupPointWay>();
-            if (covers.Pathes == null) covers.Pathes = new List<GroupPointPath>();
+            if (covers.Ways == null) covers.Ways = new List<GroupPointWay>().ToIl2CppList();
+            if (covers.Pathes == null) covers.Pathes = new List<GroupPointPath>().ToIl2CppList();
 
             // A cell is 10 x 5 x 10 metres, set by AICoversData.GetIndexes.
             var voxels = covers.Voxels;
             voxels.MinVoxelesValues = Area.min;
             int nx = Mathf.CeilToInt(Area.size.x / 10f), ny = Mathf.CeilToInt(Area.size.y / 5f), nz = Mathf.CeilToInt(Area.size.z / 10f);
             voxels.SetMaxValues(new Vector3(nx, ny, nz));
-            voxels.VoxelsList = new List<NavGraphVoxelSimple>();
+            voxels.VoxelsList = new List<NavGraphVoxelSimple>().ToIl2CppList();
             var grid = new NavGraphVoxelSimple[nx, ny, nz];
             int voxelId = 1;
             for (int x = 0; x < nx; x++)
@@ -617,15 +638,16 @@ namespace HideoutSiege
 
     // A normal raid loads its bots on the loading screen, from the waves it has planned. A siege plans none, so every bot
     // would be fetched from the server and have its gear read from disk at the moment it's needed: mid-fight, that's a freeze.
-    [HarmonyPatch(typeof(BotProfileClient), nameof(BotProfileClient.TryLoadBotsProfilesOnStart))]
-    internal static class PreloadBotsPatch
+    internal sealed class PreloadBotsPatch : ModulePatch
     {
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(BotProfileClient), nameof(BotProfileClient.TryLoadBotsProfilesOnStart));
+
         // A few over, in case some come without weapons and have to be replaced.
         private const int Spares = 2;
         private static List<CountTypeBotWave> expected;
 
-        [HarmonyPrefix]
-        private static void Prefix(ref IEnumerable<CountTypeBotWave> external)
+        [PatchPrefix]
+        private static void Prefix(ref Il2CppSystem.Collections.Generic.IEnumerable<CountTypeBotWave> external)
         {
             if (!SiegeLauncher.Selected) return;
             // The game's sound off from here, not from the raid's start: everyone's guns are loaded as they're made, through
@@ -634,9 +656,9 @@ namespace HideoutSiege
             try
             {
                 expected = SiegeDirector.Expected();
-                var wanted = external?.ToList() ?? new List<CountTypeBotWave>();
+                var wanted = external?.ToManagedList() ?? new List<CountTypeBotWave>();
                 wanted.AddRange(expected.Select(w => new CountTypeBotWave(w.Limit, w.Role, w.Difficulty)));
-                external = wanted;
+                external = wanted.ToIl2CppList();
                 Plugin.Log.LogInfo("[map] Loading ahead: " + string.Join(", ", expected.Select(w => w.Limit + " " + w.Role + " " + w.Difficulty)));
                 // Before they're asked for: a stolen gun goes to one of these, not to one of the location's own.
                 SiegeBackend.ExpectAttackers(expected);
@@ -644,10 +666,10 @@ namespace HideoutSiege
             catch (Exception e) { Plugin.Log.LogWarning("[map] Couldn't plan the bots ahead: " + e.Message); }
         }
 
-        [HarmonyPostfix]
-        private static void Postfix(BotProfileClient __instance, ref System.Threading.Tasks.Task __result)
+        [PatchPostfix]
+        private static void Postfix(BotProfileClient __instance, ref Il2CppSystem.Threading.Tasks.Task __result)
         {
-            if (SiegeLauncher.Selected) __result = ThenTheirGear(__instance, __result);
+            if (SiegeLauncher.Selected && __result != null) __result = ThenTheirGear(__instance, __result.AsManaged()).ToIl2Cpp();
         }
 
         private static async System.Threading.Tasks.Task ThenTheirGear(BotProfileClient client, System.Threading.Tasks.Task profiles)
@@ -660,12 +682,12 @@ namespace HideoutSiege
             {
                 // The game holds some of a big order back for later. There's no later here.
                 for (int i = 0; i < 5 && client._delayed != null && client._delayed.Count > 0; i++)
-                    await client.LoadBots(new List<CountTypeBotWave>(client._delayed));
+                    await client.LoadBots(new List<CountTypeBotWave>(client._delayed).ToIl2CppList());
                 int sent = client._simpleProfiles.Count;
                 KeepWhatsNeeded(client);
                 if (await StandInsAhead(client)) KeepWhatsNeeded(client);
                 var gear = client._simpleProfiles.SelectMany(p => p.GetAllPrefabPaths(false)).Concat(SiegeNvg.Prefabs()).Concat(SiegeBarracks.Prefabs()).Distinct().ToArray();
-                await Comfort.Common.Singleton<ObjectsFactory>.Instance.LoadBundlesAndCreatePools(ObjectsFactory.PoolsCategory.Raid, ObjectsFactory.AssemblyType.Local, gear, Diz.Jobs.JobYieldPriority.General, null, ObjectsFactory.DefaultCancellationToken);
+                await Comfort.Common.Singleton<ObjectsFactory>.Instance.LoadBundlesAndCreatePools(ObjectsFactory.PoolsCategory.Raid, ObjectsFactory.AssemblyType.Local, gear.ToIl2CppList(), Diz.Jobs.JobYieldPriority.General, null, ObjectsFactory.DefaultCancellationToken).AsManaged();
                 Plugin.Log.LogInfo($"[map] Loaded ahead: {client._simpleProfiles.Count} of the {sent} bots the server sent, {gear.Length} pieces of gear.");
             }
             catch (Exception e) { Plugin.Log.LogWarning("[map] Couldn't load the bots' gear ahead, so it'll load as they arrive: " + e.Message); }
@@ -697,7 +719,7 @@ namespace HideoutSiege
                 var more = wanted.Select(w => new CountTypeBotWave(w.Value, w.Key.Item1, w.Key.Item2)).ToList();
                 expected.AddRange(more);
                 int before = client._simpleProfiles.Count;
-                await client.LoadBots(more);
+                await client.LoadBots(more.ToIl2CppList());
                 loaded = true;
                 Plugin.Log.LogInfo($"[map] Loaded {client._simpleProfiles.Count - before} stand-ins ahead.");
             }
@@ -719,17 +741,18 @@ namespace HideoutSiege
                     ? $"[map] The {carrier.Info.Settings.Role} ({carrier.Info.Settings.BotDifficulty}) with your stolen gun is in the siege."
                     : $"[map] Your stolen gun went to a {carrier.Info.Settings.Role} ({carrier.Info.Settings.BotDifficulty}) the siege doesn't send: they keep it for another time.");
             client._simpleProfiles.Clear();
-            client._simpleProfiles.AddRange(kept);
+            client._simpleProfiles.AddRange(kept.ToIl2CppList());
         }
     }
 
     // Of the bots loaded ahead, the game picks one of the role and difficulty asked for at random, and a siege always loads a
     // few spares: the one the server gave your stolen gun to could come last, or not at all. In a siege he's picked first.
-    [HarmonyPatch(typeof(GetProfileDataParams), nameof(GetProfileDataParams.ChooseProfile))]
-    internal static class CarrierFirstPatch
+    internal sealed class CarrierFirstPatch : ModulePatch
     {
-        [HarmonyPrefix]
-        private static bool Prefix(GetProfileDataParams __instance, List<Profile> __0, bool __1, ref Profile __result)
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(GetProfileDataParams), nameof(GetProfileDataParams.ChooseProfile));
+
+        [PatchPrefix]
+        private static bool Prefix(GetProfileDataParams __instance, Il2CppSystem.Collections.Generic.List<Profile> __0, bool __1, ref Profile __result)
         {
             var profiles = __0;
             if (profiles == null || profiles.Count == 0 || !SiegeLauncher.Selected) return true;
@@ -737,7 +760,7 @@ namespace HideoutSiege
             {
                 var p = profiles[i];
                 var settings = p?.Info?.Settings;
-                if (settings == null || p.Info.Side != __instance.Side || settings.Role != __instance.Role || settings.BotDifficulty != __instance.BotDifficulty) continue;
+                if (settings == null || !(__instance.Side is { HasValue: true } side && p.Info.Side == side.Value) || settings.Role != __instance.Role || settings.BotDifficulty != __instance.BotDifficulty) continue;
                 if (!SiegeDirector.CarriesStolenGun(p)) continue;
                 if (__1) profiles.RemoveAt(i);
                 __result = p;
@@ -751,41 +774,44 @@ namespace HideoutSiege
     // The game keeps a stock of spare bot profiles topped up from the server as a raid goes on: scavs and marksmen of every
     // difficulty, every 50 seconds, and the server answers with hundreds, all built on the main thread at once (a freeze of up
     // to most of a second, mid-fight). A siege loads all it needs on the loading screen, so it does without.
-    [HarmonyPatch]
-    internal static class NoBackupBotsPatch
+    internal sealed class NoBackupBotsPatch : TargetedPatch
     {
-        private static IEnumerable<System.Reflection.MethodBase> TargetMethods() => new[]
+        internal NoBackupBotsPatch(MethodBase target) : base(target) { }
+
+        internal static IEnumerable<System.Reflection.MethodBase> Targets() => new[]
         {
             AccessTools.Method(typeof(BotProfileBackuploader), nameof(BotProfileBackuploader.Update)),
             AccessTools.Method(typeof(BotProfileBackuploader), nameof(BotProfileBackuploader.CacheSimpleProfilesChecker)),
             AccessTools.Method(typeof(BotProfileBackuploader), nameof(BotProfileBackuploader.AddProfileForBackup)),
         };
 
-        [HarmonyPrefix]
+        [PatchPrefix]
         private static bool Prefix() => !SiegeLauncher.Selected;
     }
 
     // The hideout has no baked audio data, and its audio object isn't set up for raids. The hideout itself never starts this.
-    [HarmonyPatch(typeof(Audio.SpatialSystem.SpatialAudioSystem), nameof(Audio.SpatialSystem.SpatialAudioSystem.Initialize))]
-    internal static class SpatialAudioPatch
+    internal sealed class SpatialAudioPatch : ModulePatch
     {
-        [HarmonyPrefix]
-        private static bool Prefix(ref System.Threading.Tasks.Task __result)
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(Audio.SpatialSystem.SpatialAudioSystem), nameof(Audio.SpatialSystem.SpatialAudioSystem.Initialize));
+
+        [PatchPrefix]
+        private static bool Prefix(ref Il2CppSystem.Threading.Tasks.Task __result)
         {
             if (!SiegeLauncher.Selected) return true;
-            __result = System.Threading.Tasks.Task.CompletedTask;
+            __result = Il2CppSystem.Threading.Tasks.Task.CompletedTask;
             return false;
         }
     }
 
     // Without baked data there's nothing to occlude against, and these would throw for every sound played.
-    [HarmonyPatch]
-    internal static class SpatialOcclusionPatch
+    internal sealed class SpatialOcclusionPatch : TargetedPatch
     {
-        private static IEnumerable<System.Reflection.MethodBase> TargetMethods() =>
+        internal SpatialOcclusionPatch(MethodBase target) : base(target) { }
+
+        internal static IEnumerable<System.Reflection.MethodBase> Targets() =>
             AccessTools.GetDeclaredMethods(typeof(Audio.SpatialSystem.SpatialAudioSystem)).Where(m => m.Name == "ProcessSourceOcclusion");
 
-        [HarmonyPrefix]
+        [PatchPrefix]
         private static bool Prefix(ref int __result)
         {
             if (!SiegeLauncher.Selected) return true;
@@ -795,22 +821,29 @@ namespace HideoutSiege
     }
 
     // The same for sounds made by doors.
-    [HarmonyPatch(typeof(EFT.Interactive.WorldInteractiveObject), nameof(EFT.Interactive.WorldInteractiveObject.ProcessOcclusion))]
-    internal static class DoorOcclusionPatch
+    internal sealed class DoorOcclusionPatch : ModulePatch
     {
-        [HarmonyPrefix]
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(EFT.Interactive.WorldInteractiveObject), nameof(EFT.Interactive.WorldInteractiveObject.ProcessOcclusion));
+
+        [PatchPrefix]
         private static bool Prefix() => !SiegeLauncher.Selected;
     }
 
-    [HarmonyPatch(typeof(BotsController), nameof(BotsController.Init))]
-    internal static class BotsInitPatch
+    internal sealed class BotsInitPatch : ModulePatch
     {
-        [HarmonyPrefix]
-        private static void Prefix(ref BotZone[] botZones)
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(BotsController), nameof(BotsController.Init));
+
+        [PatchPrefix]
+        private static void Prefix(ref Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<BotZone> botZones)
         {
             if (!SiegeLauncher.Selected) return;
             SiegeCompat.Apply();
-            try { SiegeMap.Prepare(ref botZones); }
+            try
+            {
+                var zones = botZones?.ToArray();
+                SiegeMap.Prepare(ref zones);
+                botZones = zones;
+            }
             catch (Exception e) { Plugin.Log.LogError("[map] Building the siege map failed: " + e); }
         }
     }

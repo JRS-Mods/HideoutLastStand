@@ -87,7 +87,7 @@ namespace HideoutSiege
                     levels.TryGetValue(area.AreaTemplate.Type, out int level);
                     var list = area.AreaLevels;
                     if (level >= list.Length || list[level] == null) continue;
-                    list[level].SetAvailableLightingLevels(available);
+                    list[level].SetAvailableLightingLevels(available.ToIl2CppList());
                     list[level].SetLightLevel(best);
                 }
                 catch (Exception e) { Plugin.Log.LogWarning($"[map] Couldn't light {area.name}: {e.Message}"); }
@@ -112,7 +112,7 @@ namespace HideoutSiege
             {
                 var ambiance = Object.FindObjectOfType<AmbianceController>(true);
                 if (ambiance == null) { Plugin.Log.LogWarning("[map] No ambiance controller, so the hideout's lamps are staying as they are."); return; }
-                Traverse.Create(ambiance).Field("_datas").SetValue(new List<AreaData>());
+                ambiance._datas = new Il2CppSystem.Collections.Generic.List<AreaData>();
                 ambiance.EnergySupplyChanged(on);
             }
             catch (Exception e) { Plugin.Log.LogWarning("[map] Couldn't switch the hideout's lamps: " + e); }
@@ -158,7 +158,7 @@ namespace HideoutSiege
 
         internal static List<SiegeDamagePart> Damage()
         {
-            try { return Copies().TryGetValue(DamageKey, out string json) ? Newtonsoft.Json.JsonConvert.DeserializeObject<List<SiegeDamagePart>>(json) ?? new List<SiegeDamagePart>() : new List<SiegeDamagePart>(); }
+            try { return Copies().TryGetValue(DamageKey, out string json) ? Json.Read<List<SiegeDamagePart>>(json) ?? new List<SiegeDamagePart>() : new List<SiegeDamagePart>(); }
             catch (Exception) { return new List<SiegeDamagePart>(); }
         }
 
@@ -187,7 +187,7 @@ namespace HideoutSiege
         {
             try
             {
-                var status = Newtonsoft.Json.JsonConvert.DeserializeObject<SiegeStatus>(SPT.Common.Http.RequestHandler.PostJson(SiegeIds.RouteState, SiegeBackend.Hello));
+                var status = SiegeBackend.ReadStatus(SPTushonka.Common.Http.RequestHandler.PostJson(SiegeIds.RouteState, SiegeBackend.Hello));
                 serverKnown = status != null && status.Known;
                 return status != null && status.NextSeed > 0 ? status.NextSeed : (int?)null;
             }
@@ -211,7 +211,7 @@ namespace HideoutSiege
             var built = SiegeDoorUpgrades.ForSiege();
             copies[DoorKey] = built.Door.ToString();
             copies[UnlocksKey] = string.Join(",", built.Unlocks);
-            copies[DamageKey] = Newtonsoft.Json.JsonConvert.SerializeObject(built.Damage);
+            copies[DamageKey] = Json.Write(built.Damage);
             copies[PointsKey] = built.Points.ToString();
             // The invasion's roll is the server's, made when it was scheduled, so it can be learned ahead. A siege of your own
             // rolls its own.
@@ -297,7 +297,7 @@ namespace HideoutSiege
                 if (!pack.TryGetValue(surface, out string id)) continue;
                 var item = solver.HideoutCustomizationItems.FirstOrDefault(i => i.Id.ToString() == id);
                 if (item == null) continue;
-                var token = Singleton<Diz.Resources.IEasyAssets>.Instance.Retain(new[] { item.Prefab.path });
+                var token = Singleton<Diz.Resources.IEasyAssets>.Instance.Retain(new[] { item.Prefab.path }.ToIl2CppList());
                 tokens.Add(token);
                 await EFT.EasyAssetsExtensions.LoadBundles(token);
                 found.Add((surface, item));

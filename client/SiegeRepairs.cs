@@ -5,6 +5,8 @@ using Comfort.Common;
 using EFT;
 using EFT.Hideout;
 using HarmonyLib;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
@@ -78,13 +80,10 @@ namespace HideoutSiege
                         Id = u.Id,
                         Requirements = needs.Cast<Requirement>().ToArray(),
                         ImprovementTime = (int)Math.Max(1, u.Seconds),
+                        // No bonuses (empty, not null: the panel may look through them).
+                        _bonusDescriptors = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<BonusDescriptor>(0),
+                        Bonuses = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<Bonus>(0),
                     };
-                    // No bonuses (empty, not null: the panel may look through them).
-                    foreach (var name in new[] { "_bonusDescriptors", "Bonuses" })
-                    {
-                        var field = AccessTools.Field(typeof(Improvement), name);
-                        if (field != null && field.FieldType.IsArray) field.SetValue(improvement, Array.CreateInstance(field.FieldType.GetElementType(), 0));
-                    }
                     if (records != null && records.TryGetValue(u.Id, out ImprovementData data)) improvement.UpdateData(data);
                     else if (u.State == "building") improvement.UpdateData(new ImprovementData { Completed = false, CompleteTimestamp = (int)u.CompleteAt });
                     shown.Add(improvement);
@@ -127,10 +126,14 @@ namespace HideoutSiege
 
         // The game's words for its improvement panel ("Mop the floor", which the Emergency Wall's use) are the repair's
         // while Surveillance's is the one showing.
-        [HarmonyPatch(typeof(LocalizationExtensions), nameof(LocalizationExtensions.Localized), typeof(string), typeof(string))]
-        internal static class WordsPatch
+        internal sealed class WordsPatch : ModulePatch
         {
-            [HarmonyPostfix]
+            // Only where the lookup isn't copied in; the panel's own words are put right by ViewWordsPatch.
+#pragma warning disable SPT0002
+            protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(LocalizationExtensions), nameof(LocalizationExtensions.Localized), new[] { typeof(string), typeof(string) });
+#pragma warning restore SPT0002
+
+            [PatchPostfix]
             private static void Postfix(string id, ref string __result)
             {
                 if (!Showing || id == null || id.Length < 14 || id[0] != 'h') return;
@@ -140,10 +143,11 @@ namespace HideoutSiege
         }
 
         // And on the panel itself, in case its words were put in before it was known whose it is.
-        [HarmonyPatch(typeof(ImprovementView), nameof(ImprovementView.Show))]
-        internal static class ViewWordsPatch
+        internal sealed class ViewWordsPatch : ModulePatch
         {
-            [HarmonyPostfix]
+            protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(ImprovementView), nameof(ImprovementView.Show));
+
+            [PatchPostfix]
             private static void Postfix(ImprovementView __instance, AreaData area)
             {
                 try
@@ -153,13 +157,12 @@ namespace HideoutSiege
                     string improve = "hideout/improve".Localized(), list = "hideout/Improvement list".Localized();
                     Showing = true;
                     var root = (UnityEngine.Component)__instance.GetComponentInParent<ImprovementPanel>() ?? __instance;
-                    foreach (var text in root.GetComponentsInChildren<UnityEngine.Component>(true))
+                    foreach (var text in root.GetComponentsInChildren<TMPro.TMP_Text>(true))
                     {
-                        if (text == null || text.GetType().Name.IndexOf("TextMeshPro", StringComparison.Ordinal) < 0) continue;
-                        var property = AccessTools.Property(text.GetType(), "text");
-                        if (!(property?.GetValue(text) is string now)) continue;
-                        if (string.Equals(now, improve, StringComparison.OrdinalIgnoreCase)) property.SetValue(text, Loc.T("repairs.button"));
-                        else if (string.Equals(now, list, StringComparison.OrdinalIgnoreCase)) property.SetValue(text, Loc.T("repairs.list"));
+                        string now = text?.text;
+                        if (now == null) continue;
+                        if (string.Equals(now, improve, StringComparison.OrdinalIgnoreCase)) text.text = Loc.T("repairs.button");
+                        else if (string.Equals(now, list, StringComparison.OrdinalIgnoreCase)) text.text = Loc.T("repairs.list");
                     }
                 }
                 catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't name the repair on Surveillance's screen: " + e.Message); }
@@ -167,10 +170,11 @@ namespace HideoutSiege
         }
 
         // Shown: what it takes counted against your stash as it is now (it changes after a raid or a trade).
-        [HarmonyPatch(typeof(ImprovementPanel), nameof(ImprovementPanel.ShowContents))]
-        internal static class RecountPatch
+        internal sealed class RecountPatch : ModulePatch
         {
-            [HarmonyPrefix]
+            protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(ImprovementPanel), nameof(ImprovementPanel.ShowContents));
+
+            [PatchPrefix]
             private static void Prefix(ImprovementPanel __instance)
             {
                 try

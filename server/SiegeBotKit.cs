@@ -103,7 +103,7 @@ internal static class SiegeBotKit
                 foreach (var child in inv)
                 {
                     if (child.ParentId != containerId || child.SlotId != grid.Name) continue;
-                    if (child.Location is not ItemLocation at) { taken[0, 0] = true; continue; }
+                    if (child.Location?.Value is not ItemLocation at) { taken[0, 0] = true; continue; }
                     var size = items.GetItem(child.Template).Value?.Properties;
                     int cw = Math.Max(1, (int)(size?.Width ?? 1)), ch = Math.Max(1, (int)(size?.Height ?? 1));
                     if (at.R == ItemRotation.Vertical) (cw, ch) = (ch, cw);
@@ -116,7 +116,7 @@ internal static class SiegeBotKit
                     {
                         if (taken[x, y]) continue;
                         inv.Add(new Item { Id = new MongoId(), Template = id, ParentId = containerId, SlotId = grid.Name, Upd = upd,
-                            Location = new ItemLocation { X = x, Y = y, R = ItemRotation.Horizontal, IsSearched = true } });
+                            Location = new ItemLocationOrIndex(new ItemLocation { X = x, Y = y, R = ItemRotation.Horizontal, IsSearched = true }) });
                         return true;
                     }
             }

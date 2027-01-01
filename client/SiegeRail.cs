@@ -1,5 +1,6 @@
 using System.Collections;
 using EFT;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 
 namespace HideoutSiege
@@ -70,7 +71,8 @@ namespace HideoutSiege
             last = put;
         }
 
-        private static readonly RaycastHit[] hits = new RaycastHit[8];
+        // The game's own array: a managed one is copied for the call, and the hits never come back (he walked on air).
+        private static readonly Il2CppStructArray<RaycastHit> hits = new Il2CppStructArray<RaycastHit>(8);
 
         // The highest floor under this spot within a step's reach of where his feet were: stairs, not bodies.
         private static float Ground(Vector3 at, float feet)

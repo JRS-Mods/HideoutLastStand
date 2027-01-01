@@ -68,7 +68,7 @@ rm -f "$DECOR"; [ -f "$KEEP/decor.json" ] && cp "$KEEP/decor.json" "$DECOR"
 rm -rf "$SERVERMOD/shared"; [ -d "$KEEP/shared" ] && cp -r "$KEEP/shared" "$SERVERMOD/shared"
 rm -f $SPT/BepInEx/config/*.shared.json /f/SPT_CoopTest/BepInEx/config/*.shared.json /f/SPT_CoopTest/BepInEx/config/*.$TWO.json
 rm -rf $SPT/BepInEx/plugins/HideoutSiege.Dev
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'D:\Tushonka - Hideout Siege\build.ps1' 2>&1 | grep -E " error |Installed|failed"
+dotnet build 'D:\Tushonka - Hideout Siege\HideoutLastStand.csproj' -p:Install=true -nologo 2>&1 | grep -E " error |Installed|failed"
 cmp -s "$KEEP/profile.json" "$PROFILE" && cmp -s "$KEEP/config.cfg" "$CFG" && [ ! -e "$PROFILES/$TWO.json" ] && rm -rf "$KEEP" && echo "Profile, settings and the shared folder are back; the second player's gone."
 echo "--- host"; grep -aE "\[siege\] shared:|\[test\] " dev/last_test_shared.log | cut -c1-220 | tail -16
 echo "--- second player"; grep -aE "\[siege\] shared:|\[test\] |Exception" dev/last_test_shared_client.log 2>/dev/null | cut -c1-220 | tail -16

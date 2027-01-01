@@ -6,7 +6,7 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
-using Newtonsoft.Json;
+using System.Text.Json.Serialization;
 
 namespace HideoutSiege
 {
@@ -77,7 +77,7 @@ namespace HideoutSiege
         }
 
         private static Dictionary<string, string> Parse(string json) =>
-            JsonConvert.DeserializeObject<Dictionary<string, string>>(json) ?? new Dictionary<string, string>();
+            Json.Read<Dictionary<string, string>>(json) ?? new Dictionary<string, string>();
 
         private static Dictionary<string, string> ReadFile(string language)
         {

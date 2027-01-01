@@ -21,9 +21,6 @@ namespace HideoutSiege
     /// </summary>
     internal static partial class SiegeAreas
     {
-        private static readonly AccessTools.FieldRef<AreaWorldPanel, bool> firstPerson = AccessTools.FieldRefAccess<AreaWorldPanel, bool>("_firstPersonMode");
-        private static readonly AccessTools.FieldRef<AreaWorldPanel, bool> iconActive = AccessTools.FieldRefAccess<AreaWorldPanel, bool>("_isActive");
-        private static readonly AccessTools.FieldRef<AreaWorldPanel, float> iconAlpha = AccessTools.FieldRefAccess<AreaWorldPanel, float>("_targetIconAlpha");
 
         private static MethodInfo standsAt, rehome;
         private static bool recheckWanted;
@@ -147,7 +144,7 @@ namespace HideoutSiege
         private static void Recheck(string why)
         {
             if (SiegeRooms.Api() == null || SiegeLauncher.InSiege) return;
-            if (!Singleton<GameWorld>.Instantiated || !(Singleton<GameWorld>.Instance is HideoutGameWorld) || !Singleton<HideoutRepresentation>.Instantiated) return;
+            if (!Singleton<GameWorld>.Instantiated || !Interop.IsHideout(Singleton<GameWorld>.Instance) || !Singleton<HideoutRepresentation>.Instantiated) return;
             // Not yet in this scene (it's loading), or it's gone.
             if (PartOf.Count == 0 || PartOf.Values.Any(p => p == null)) return;
             var rep = Singleton<HideoutRepresentation>.Instance;
@@ -255,16 +252,13 @@ namespace HideoutSiege
             if (rehome != null)
                 try { rehome.Invoke(null, new object[] { part }); }
                 catch (Exception e) { Plugin.Log.LogWarning("[areas] Hideout Extensions: " + (e.InnerException?.Message ?? e.Message)); }
-            if (CullingManager.Instance != null)
-                foreach (var culled in part.GetComponentsInChildren<CullingObject>(true))
-                    if (culled != null) try { CullingManager.Instance.UpdateSphere(culled); } catch (Exception) { }
             d.DecideStatus(d.CurrentLevel);
             d.IconStatusUpdated.Invoke();
             // The icon's own fade is only set again when the view changes: set as the game would for what it is now.
             foreach (var panel in Object.FindObjectsOfType<AreaWorldPanel>(true))
             {
                 if (panel == null || panel.Data != d) continue;
-                if (!Locked(d.Template.Type) && !firstPerson(panel)) iconAlpha(panel) = iconActive(panel) ? 1f : 0f;
+                if (!Locked(d.Template.Type) && !panel._firstPersonMode) panel._targetIconAlpha = panel._isActive ? 1f : 0f;
             }
         }
     }

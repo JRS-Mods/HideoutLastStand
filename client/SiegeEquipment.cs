@@ -24,7 +24,7 @@ namespace HideoutSiege
         private static Material look;
         private static bool loaded;
 
-        internal sealed class Mark : MonoBehaviour { }
+        internal sealed class Mark : MonoBehaviour { public Mark(System.IntPtr pointer) : base(pointer) { } }
 
         internal static void Offer() => SiegeDecor.Offer(DecorKey, Loc.T("decor.shield"), Limit, () => Look("Hideout Siege blast shield (decor)"), "Other");
 
@@ -86,7 +86,7 @@ namespace HideoutSiege
     {
         internal const string DecorKey = "hideoutsiege.cctv", WallKey = "hideoutsiege.cctvwall";
         internal const int Limit = 4;
-        internal sealed class Wall : MonoBehaviour { }
+        internal sealed class Wall : MonoBehaviour { public Wall(System.IntPtr pointer) : base(pointer) { } }
         private static Mesh mesh;
         private static Material look;
         private static bool loaded;
@@ -441,7 +441,7 @@ namespace HideoutSiege
         // In a siege, the cameras that work; in the hideout, the ones you've placed (to look round with, from Surveillance's monitors).
         private static List<Transform> Working() => SiegeLauncher.InSiege ? SiegeCctv.Cameras.Where(SiegeCctv.Working).ToList() : SiegeMonitors.Placed();
 
-        private static bool InHideout => !SiegeLauncher.InSiege && Singleton<GameWorld>.Instance is HideoutGameWorld;
+        private static bool InHideout => !SiegeLauncher.InSiege && Interop.IsHideout(Singleton<GameWorld>.Instance);
 
         private static void Place(Transform camera)
         {
@@ -596,7 +596,7 @@ namespace HideoutSiege
         internal static EFT.UI.AvailableInteractionState ActionsFor(GamePlayerOwner owner)
         {
             var actions = new List<EFT.UI.InteractionAction>();
-            void Act(string name, Action action, bool disabled = false) => actions.Add(new EFT.UI.InteractionAction { Name = name, Disabled = disabled, Action = () => { action(); owner.Player.UpdateInteractionCast(); } });
+            void Act(string name, Action action, bool disabled = false) => actions.Add(new EFT.UI.InteractionAction { Name = name, Disabled = disabled, Action = new System.Action(() => { action(); owner.Player.UpdateInteractionCast(); }) });
             if (HideoutCopy.Unlocked(SiegeUnlocks.Cctv))
                 Act(SiegeCctv.Cameras.Count == 0 ? Loc.T("console.camerasNone") : SiegePower.Has(SiegePower.Cameras) ? Loc.T("console.cameras") : Loc.T("console.camerasNoPower"), SiegeCctvView.Open,
                     SiegeCctv.Cameras.Count == 0 || !SiegePower.Has(SiegePower.Cameras));
@@ -609,10 +609,10 @@ namespace HideoutSiege
             {
                 foreach (var (system, name) in new[] { (SiegePower.Lights, "power.lights"), (SiegePower.Cameras, "power.cameras"), (SiegePower.Shutters, "power.shutters"), (SiegePower.Gun, "power.gun") })
                     Act(Loc.T(SiegePower.IsChosen(system) ? "console.batteryRuns" : "console.batteryDoesnt", Loc.T(name)), () => Net.Act("battery:" + system));
-                actions.Add(new EFT.UI.InteractionAction { Name = Loc.T(SiegePower.OnBattery ? "console.batteryRunning" : "console.batteryLeft", SiegeUi.Clock(SiegePower.Left)), Disabled = true, Action = () => { } });
+                actions.Add(new EFT.UI.InteractionAction { Name = Loc.T(SiegePower.OnBattery ? "console.batteryRunning" : "console.batteryLeft", SiegeUi.Clock(SiegePower.Left)), Disabled = true, Action = new System.Action(() => { }) });
             }
             if (actions.Count == 0) return null;
-            return new EFT.UI.AvailableInteractionState { Actions = actions };
+            return new EFT.UI.AvailableInteractionState { Actions = actions.ToIl2CppList() };
         }
 
         internal static EFT.UI.AvailableInteractionState ShutterActions(SiegeShutterSwitch at, GamePlayerOwner owner)
@@ -628,9 +628,9 @@ namespace HideoutSiege
                     {
                         Name = Loc.T(closed ? (power ? "console.shutterUp" : "console.shutterUpNoPower") : power ? "console.shutterDown" : "console.shutterDownNoPower"),
                         Disabled = !power || index < 0,
-                        Action = () => { Net.Act("shutter:" + index); owner.Player.UpdateInteractionCast(); },
+                        Action = new System.Action(() => { Net.Act("shutter:" + index); owner.Player.UpdateInteractionCast(); }),
                     },
-                },
+                }.ToIl2CppList(),
             };
         }
 

@@ -11,6 +11,8 @@ namespace HideoutSiege
     /// <summary>Where one of your defences was blown: what the game's interaction check finds there.</summary>
     internal sealed class SiegeRebuildSpot : InteractableObject
     {
+        public SiegeRebuildSpot(System.IntPtr pointer) : base(pointer) { }
+
         internal Transform Piece;
         // What it was ("kind.sandbags", "kind.steel", "kind.shield" or "kind.shutter"), and the materials it takes.
         internal string KindKey = "kind.sandbags";
@@ -67,7 +69,7 @@ namespace HideoutSiege
             int needs = spot.Needs;
             if (SiegeState.Phase != SiegePhase.Intermission)
             {
-                state.Actions.Add(new EFT.UI.InteractionAction { Name = Loc.T("rebuild.betweenWaves", what), Disabled = true, Action = () => { } });
+                state.Actions.Add(new EFT.UI.InteractionAction { Name = Loc.T("rebuild.betweenWaves", what), Disabled = true, Action = new System.Action(() => { }) });
                 return state;
             }
             var have = Carried(owner.Player);
@@ -75,9 +77,9 @@ namespace HideoutSiege
             {
                 Name = Loc.T(needs > 1 ? "rebuild.offerMany" : "rebuild.offerOne", what, needs, have.Count),
                 Disabled = have.Count < needs,
-                Action = () => Rebuild(spot, owner.Player, needs),
+                Action = new System.Action(() => Rebuild(spot, owner.Player, needs)),
             });
-            state.Actions.Add(new EFT.UI.InteractionAction { Name = Loc.T("rebuild.materials"), Disabled = true, Action = () => { } });
+            state.Actions.Add(new EFT.UI.InteractionAction { Name = Loc.T("rebuild.materials"), Disabled = true, Action = new System.Action(() => { }) });
             return state;
         }
 

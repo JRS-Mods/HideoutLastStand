@@ -92,6 +92,7 @@ public sealed class SiegeDefeat(ItemHelper itemHelper, HandbookHelper handbook, 
         int take = Math.Max(1, MostTaken(tier, security) + store.LastDifficulty(session.ToString()) - 1);
         double health = HealthLeft(medstation);
 
+        bool stashSafe = !store.StealOnDefeat, levelsSafe = !store.DowngradeOnDefeat;
         var taken = Steal(session.ToString(), pmc, take);
         string id = session.ToString();
         var wrecked = Wreck(pmc, SiegeLang.Of(id));
@@ -99,16 +100,17 @@ public sealed class SiegeDefeat(ItemHelper itemHelper, HandbookHelper handbook, 
         store.RecordDefeat(session.ToString(), new SiegeDefeatReport
         {
             Taken = taken.Select(t => new SiegeTaken { Name = t.Name, Worth = Math.Round(t.Worth) }).ToList(),
-            Wrecked = wrecked, Tier = tier, MostTaken = take,
+            Wrecked = wrecked, Tier = tier, MostTaken = take, StashSafe = stashSafe, LevelsSafe = levelsSafe,
             Health = health, Energy = LeftOver, Hydration = LeftOver, Security = security, Medstation = medstation,
         });
 
         string what = taken.Count == 0 ? SiegeLang.T(id, "mail.nothingWorth") : string.Join(", ", taken.Select(t => t.Name));
         string broke = wrecked.Count == 0 ? "" : SiegeLang.T(id, "mail.wrecked", string.Join(SiegeLang.T(id, "mail.and"), wrecked.Select(w => SiegeLang.T(id, "mail.wreckedPart", w.Name, w.Was, w.Now))));
         mail.SendDirectNpcMessageToPlayer(session, "54cb50c76803fa8b248b4571", MessageType.MessageWithItems,
-            SiegeLang.T(id, "mail.overrun", what, broke),
+            stashSafe ? SiegeLang.T(id, "mail.overrunSpared", broke) : SiegeLang.T(id, "mail.overrun", what, broke),
             new List<Item>(), 604800);
-        logger.Info($"Hideout Last Stand: lost at tier {tier}. Taken from the stash, racks and mannequins ({take} at most): {what}.{broke} Health left at {health:P0}.");
+        logger.Info($"Hideout Last Stand: lost at tier {tier}. " + (stashSafe ? "Nothing taken from the stash (StealFromStashOnDefeat is off)." : $"Taken from the stash, racks and mannequins ({take} at most): {what}.")
+            + (levelsSafe ? " Nothing knocked down a level (DowngradeStationsOnDefeat is off)." : broke) + $" Health left at {health:P0}.");
     }
 
     // ---- the shared hideout overrun: each who defended it pays ---------------------------------------------------------
@@ -146,13 +148,13 @@ public sealed class SiegeDefeat(ItemHelper itemHelper, HandbookHelper handbook, 
         store.RecordDefeat(session, new SiegeDefeatReport
         {
             Taken = taken.Select(t => new SiegeTaken { Name = t.Name, Worth = Math.Round(t.Worth) }).ToList(),
-            Wrecked = loss.Wrecked, Tier = loss.Tier, MostTaken = loss.Take,
+            Wrecked = loss.Wrecked, Tier = loss.Tier, MostTaken = loss.Take, StashSafe = !store.StealOnDefeat, LevelsSafe = !store.DowngradeOnDefeat,
             Health = HealthLeft(medstation), Energy = LeftOver, Hydration = LeftOver, Security = loss.Security, Medstation = medstation,
         });
         string what = taken.Count == 0 ? SiegeLang.T(session, "mail.nothingWorth") : string.Join(", ", taken.Select(t => t.Name));
         string broke = loss.Wrecked.Count == 0 ? "" : SiegeLang.T(session, "mail.wreckedShared", string.Join(SiegeLang.T(session, "mail.and"), loss.Wrecked.Select(w => SiegeLang.T(session, "mail.wreckedPart", w.Name, w.Was, w.Now))));
         mail.SendDirectNpcMessageToPlayer(new MongoId(session), "54cb50c76803fa8b248b4571", MessageType.MessageWithItems,
-            SiegeLang.T(session, "mail.overrunShared", what, broke), new List<Item>(), 604800);
+            store.StealOnDefeat ? SiegeLang.T(session, "mail.overrunShared", what, broke) : SiegeLang.T(session, "mail.overrunSharedSpared", broke), new List<Item>(), 604800);
         logger.Info($"Hideout Last Stand: the shared hideout fell at tier {loss.Tier}; {session} defended it and lost ({loss.Take} at most, picked at random from their most valuable): {what}.");
     }
 
@@ -168,9 +170,11 @@ public sealed class SiegeDefeat(ItemHelper itemHelper, HandbookHelper handbook, 
         (HideoutAreas.Security, "area.security"), (HideoutAreas.Vents, "area.vents"), (HideoutAreas.Illumination, "area.illumination"),
     };
 
-    // One thing, picked at random from what they could get at: you rebuild it as you built it.
+    // One thing, picked at random from what they could get at: you rebuild it as you built it. Nothing, if the server's set
+    // so (DowngradeStationsOnDefeat).
     private List<SiegeWrecked> Wreck(PmcData pmc, string language)
     {
+        if (!store.DowngradeOnDefeat) return [];
         var choices = new List<(SiegeWrecked What, Action Do)>();
         int door = DoorUpgrades.Level(pmc);
         if (door > 0 && pmc.Hideout?.Improvements is not null)
@@ -196,6 +200,8 @@ public sealed class SiegeDefeat(ItemHelper itemHelper, HandbookHelper handbook, 
     // fromTop, `count` of the best `fromTop` picked at random.
     private List<(string Name, double Worth)> Steal(string session, PmcData pmc, int count, int fromTop = 0)
     {
+        // The server's set that losing takes nothing (StealFromStashOnDefeat).
+        if (!store.StealOnDefeat) return [];
         // A loaded gun and the rounds in it are each on the list: whichever comes first is taken, not both.
         var pool = new List<SiegeLoot.Candidate>();
         var ids = new HashSet<string>();

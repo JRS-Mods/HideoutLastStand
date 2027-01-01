@@ -5,6 +5,8 @@ using Comfort.Common;
 using EFT;
 using EFT.InventoryLogic;
 using HarmonyLib;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
@@ -99,10 +101,11 @@ namespace HideoutSiege
         }
 
         // An attacker's goggles: down while the power's out, up when it's on. Nobody else's are touched.
-        [HarmonyPatch(typeof(BotNightVisionData), nameof(BotNightVisionData.CheckWhatIWant))]
-        internal static class GogglesPatch
+        internal sealed class GogglesPatch : ModulePatch
         {
-            [HarmonyPrefix]
+            protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(BotNightVisionData), nameof(BotNightVisionData.CheckWhatIWant));
+
+            [PatchPrefix]
             private static bool Prefix(BotNightVisionData __instance)
             {
                 var bot = __instance._owner;

@@ -6,9 +6,10 @@ using System.Threading.Tasks;
 using EFT.Hideout;
 using EFT.UI;
 using HarmonyLib;
-using Newtonsoft.Json;
-using SPT.Common.Http;
+using System.Text.Json.Serialization;
+using SPTushonka.Common.Http;
 using UnityEngine;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
@@ -59,8 +60,8 @@ namespace HideoutSiege
 
         private static Answer Ask(string route, string kind)
         {
-            string said = RequestHandler.PostJson(route, JsonConvert.SerializeObject(new { Kind = kind }));
-            return string.IsNullOrEmpty(said) ? null : JsonConvert.DeserializeObject<Answer>(said);
+            string said = RequestHandler.PostJson(route, Json.Write(new { Kind = kind }));
+            return string.IsNullOrEmpty(said) ? null : Json.Read<Answer>(said);
         }
 
         /// <summary>
@@ -266,15 +267,15 @@ namespace HideoutSiege
 
         // ---- Hideout Interiors and Hideout Extensions, by name ----
 
-        internal static void Patch(Harmony harmony)
+        internal static void Patch()
         {
-            Hook(harmony, "HideoutInteriors.Interiors", "OpenDecor", null, "decor", "decor mode");
-            Hook(harmony, "HideoutExtensions.FloorPlanEditor", "Open", Type.EmptyTypes, "extensions", "the floor plan");
-            Hook(harmony, "HideoutExtensions.OverviewIcons", "Open", null, "extensions", "the build panel");
+            Hook("HideoutInteriors.Interiors", "OpenDecor", null, "decor", "decor mode");
+            Hook("HideoutExtensions.FloorPlanEditor", "Open", Type.EmptyTypes, "extensions", "the floor plan");
+            Hook("HideoutExtensions.OverviewIcons", "Open", null, "extensions", "the build panel");
             HookMoves();
         }
 
-        private static void Hook(Harmony harmony, string typeName, string method, Type[] args, string kind, string what)
+        private static void Hook(string typeName, string method, Type[] args, string kind, string what)
         {
             try
             {
@@ -286,7 +287,7 @@ namespace HideoutSiege
                     return;
                 }
                 kinds[Key(target)] = kind;
-                harmony.Patch(target, prefix: new HarmonyMethod(typeof(SharedLocks), nameof(Opening)));
+                new OpeningPatch(target).Enable();
                 Plugin.Log.LogInfo($"[siege] shared: {what} takes the {kind} lock in the shared hideout.");
             }
             catch (Exception e) { Plugin.Log.LogWarning($"[siege] shared: couldn't lock {what}: " + e.Message); }
@@ -312,6 +313,14 @@ namespace HideoutSiege
                 finally { bypass = false; }
             });
             return false;
+        }
+
+        private sealed class OpeningPatch : TargetedPatch
+        {
+            internal OpeningPatch(MethodBase target) : base(target) { }
+
+            [PatchPrefix]
+            private static bool Prefix(MethodBase __originalMethod, object[] __args) => Opening(__originalMethod, __args);
         }
 
         // ---- stations ----
@@ -341,13 +350,13 @@ namespace HideoutSiege
         }
 
         // An upgrade or install that's pressed without the lock waits for it and then goes ahead.
-        internal static bool Upgrading(AreaData area, ref Task result)
+        internal static bool Upgrading(AreaData area, ref Il2CppSystem.Threading.Tasks.Task result)
         {
             if (!SharedHideout.In || bypass || area == null) return true;
             int type = (int)area.Template.Type;
             string kind = AreaKind(type);
             if (held.ContainsKey(kind)) { holdUntil[kind] = Time.realtimeSinceStartup + 20f; return true; }
-            result = Task.CompletedTask;
+            result = Il2CppSystem.Threading.Tasks.Task.CompletedTask;
             int level = area.CurrentLevel;
             Want(kind, () =>
             {
@@ -369,24 +378,43 @@ namespace HideoutSiege
     }
 
     // A station's panel opening or closing: its lock taken or given back.
-    [HarmonyPatch(typeof(AreaScreenSubstrate), nameof(AreaScreenSubstrate.SelectArea))]
-    internal static class SharedAreaOpenPatch
+    internal sealed class SharedAreaOpenPatch : ModulePatch
     {
-        [HarmonyPostfix]
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(AreaScreenSubstrate), nameof(AreaScreenSubstrate.SelectArea));
+
+        [PatchPostfix]
         private static void Postfix(AreaScreenSubstrate __instance, AreaData areaData) => SharedLocks.AreaOpened(__instance, areaData);
     }
 
-    [HarmonyPatch(typeof(AreaScreenSubstrate), nameof(AreaScreenSubstrate.Close))]
-    internal static class SharedAreaClosePatch
+    internal sealed class SharedAreaClosePatch : ModulePatch
     {
-        [HarmonyPostfix]
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(AreaScreenSubstrate), nameof(AreaScreenSubstrate.Close));
+
+        [PatchPostfix]
         private static void Postfix() => SharedLocks.AreaClosed();
     }
 
-    [HarmonyPatch(typeof(AreaData), nameof(AreaData.UpgradeAction))]
-    internal static class SharedAreaUpgradePatch
+    internal sealed class SharedAreaUpgradePatch : ModulePatch
     {
-        [HarmonyPrefix]
-        private static bool Prefix(AreaData __instance, ref Task __result) => SharedLocks.Upgrading(__instance, ref __result);
+        // For calls of our own, such as the retry once the lock's held: the button has its own copy (below).
+#pragma warning disable SPT0001
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(AreaData), nameof(AreaData.UpgradeAction));
+#pragma warning restore SPT0001
+
+        [PatchPrefix]
+        private static bool Prefix(AreaData __instance, ref Il2CppSystem.Threading.Tasks.Task __result) => SharedLocks.Upgrading(__instance, ref __result);
+    }
+
+    // The hideout screen's build button has its own copy of UpgradeAction.
+    internal sealed class SharedAreaUpgradeButtonPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(HideoutScreenOverlay), nameof(HideoutScreenOverlay.ActionButtonClickedHandler));
+
+        [PatchPrefix]
+        private static bool Prefix(AreaData areaData)
+        {
+            Il2CppSystem.Threading.Tasks.Task ignored = null;
+            return !SiegeAreas.Upgrades(areaData) || SharedLocks.Upgrading(areaData, ref ignored);
+        }
     }
 }

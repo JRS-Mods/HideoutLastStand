@@ -50,7 +50,10 @@ namespace HideoutSiege.Brains
         public override void Stop()
         {
             BotOwner.Sprint(false);
-            BotOwner.PatrollingData?.Unpause();
+            // The game's Unpause throws in the hideout, where there's no patrol for them to go back to, and the throw
+            // would stop BigBrain starting the layer after ours.
+            try { BotOwner.PatrollingData?.Unpause(); }
+            catch (System.Exception) { }
         }
 
         public override void BuildDebugText(StringBuilder stringBuilder) => stringBuilder.AppendLine(CurrentAction?.Type == typeof(SiegeHold) ? "Hideout Siege: holding a post" : "Hideout Siege: going for the defenders");

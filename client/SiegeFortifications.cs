@@ -415,7 +415,7 @@ namespace HideoutSiege
         private static bool IsSteel(Transform b) => b.GetComponentInChildren<SteelMark>(true) != null;
 
         /// <summary>Marks a steel barricade among the defences.</summary>
-        internal sealed class SteelMark : MonoBehaviour { }
+        internal sealed class SteelMark : MonoBehaviour { public SteelMark(System.IntPtr pointer) : base(pointer) { } }
 
         /// <summary>The model and its look, read from the mod's models folder (see tools\defences).</summary>
         internal static (Mesh Mesh, Material Look) Model(string name, bool normalMap, float metallic, float gloss, string textures = null)
@@ -595,6 +595,8 @@ namespace HideoutSiege
     /// </summary>
     internal sealed class SiegeWireTrap : MonoBehaviour
     {
+        public SiegeWireTrap(System.IntPtr pointer) : base(pointer) { }
+
         // How slow, as the game's own barbed wire has it; how far you push through for each cut, and what it takes off each leg.
         private const float Slowed = .2f, CutEvery = .45f, CutDamage = 3f, LookEvery = .15f;
         private static readonly Vector3 Half = new Vector3(SiegeBarbedWire.Length / 2f + .1f, .9f, SiegeBarbedWire.Depth / 2f + .08f);

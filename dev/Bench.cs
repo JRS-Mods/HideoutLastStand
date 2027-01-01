@@ -34,9 +34,7 @@ namespace HideoutSiege.Dev
         internal static void Setup()
         {
             if (!On) return;
-            Plugin.PrepTime.Value = 150f;
-            Plugin.VaryPrep.Value = false;
-            Plugin.SiegeEvents.Value = false;
+            DevDriver.TestRules(() => { SiegeRules.Prepare = 150f; SiegeRules.VaryPrep = false; SiegeRules.SiegeEvents = false; });
             Patch();
         }
 
@@ -104,7 +102,7 @@ namespace HideoutSiege.Dev
             int cap = Application.targetFrameRate, vsync = QualitySettings.vSyncCount;
             Say($"Screen {Screen.width}x{Screen.height} {Screen.fullScreenMode}, display {Display.main.systemWidth}x{Display.main.systemHeight}, focused {Application.isFocused}; " +
                 $"frame cap {cap}, vsync {vsync}: uncapped for the run. Shadows {QualitySettings.shadows} at {QualitySettings.shadowDistance:F0} m, " +
-                $"{QualitySettings.pixelLightCount} pixel lights, LOD bias {QualitySettings.lodBias:F1}. Attackers at once {Plugin.MaxAlive.Value}, smarter attackers {Plugin.SmarterAttackers.Value}. " +
+                $"{QualitySettings.pixelLightCount} pixel lights, LOD bias {QualitySettings.lodBias:F1}. Attackers at once {SiegeRules.AttackersAtOnce}, smarter attackers {SiegeRules.SmarterAttackers}. " +
                 $"GPU {SystemInfo.graphicsDeviceName}, CPU {SystemInfo.processorType} ({SystemInfo.processorCount} threads).");
             Application.targetFrameRate = -1;
             QualitySettings.vSyncCount = 0;

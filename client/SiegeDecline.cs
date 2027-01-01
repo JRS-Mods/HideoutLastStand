@@ -7,8 +7,8 @@ using Comfort.Common;
 using EFT;
 using EFT.InventoryLogic;
 using HarmonyLib;
-using Newtonsoft.Json;
-using SPT.Common.Http;
+using System.Text.Json.Serialization;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace HideoutSiege
@@ -25,7 +25,6 @@ namespace HideoutSiege
             public bool Invaded;
         }
 
-        private static readonly System.Reflection.FieldInfo MenuOperation = AccessTools.Field(typeof(TarkovApplication), "_menuOperation");
 
         internal static bool Busy { get; private set; }
 
@@ -70,13 +69,13 @@ namespace HideoutSiege
             var asking = Task.Run(() => RequestHandler.PostJson(SiegeIds.RouteDecline, "{}"));
             while (!asking.IsCompleted) yield return null;
             Offer offer = null;
-            try { offer = JsonConvert.DeserializeObject<Offer>(asking.Result); }
+            try { offer = Json.Read<Offer>(asking.Result); }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't turn the defence down: " + e.Message); }
             var removed = new List<string>();
             if (offer != null && offer.Invaded)
             {
                 var app = Singleton<ClientApplication<IEftSession>>.Instance as TarkovApplication;
-                var controller = (MenuOperation?.GetValue(app) as MainMenuShowOperation)?.InventoryController;
+                var controller = app?._menuOperation?.InventoryController;
                 if (controller == null) Plugin.Log.LogWarning("[siege] No inventory at the menu to take things from.");
                 else
                     foreach (string id in offer.Ids)
@@ -96,7 +95,7 @@ namespace HideoutSiege
                         if (ok) removed.Add(id);
                     }
                 Plugin.Log.LogInfo($"[siege] Defence declined: they took {removed.Count} of the {offer.Ids.Count} things picked.");
-                var telling = Task.Run(() => RequestHandler.PostJson(SiegeIds.RouteDeclined, JsonConvert.SerializeObject(new { Removed = removed })));
+                var telling = Task.Run(() => RequestHandler.PostJson(SiegeIds.RouteDeclined, Json.Write(new { Removed = removed })));
                 while (!telling.IsCompleted) yield return null;
             }
         }

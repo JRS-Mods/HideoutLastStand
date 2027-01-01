@@ -4,6 +4,8 @@ using Comfort.Common;
 using EFT;
 using HarmonyLib;
 using UnityEngine;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
@@ -40,7 +42,7 @@ namespace HideoutSiege
             // the next raid, so the report was only made as the next siege began, which cleared it.
             var game = Singleton<AbstractGame>.Instance;
             bool stopped = game == null || game.Status == GameStatus.Stopping || game.Status == GameStatus.Stopped;
-            bool inSiege = SiegeLauncher.InSiege && world?.MainPlayer != null && !stopped && !ReferenceEquals(world, finishedWorld);
+            bool inSiege = SiegeLauncher.InSiege && world?.MainPlayer != null && !stopped && !Interop.Same(world, finishedWorld);
             if (inSiege && watching == null)
             {
                 watching = world.MainPlayer;
@@ -127,10 +129,11 @@ namespace HideoutSiege
     }
 
     // Every shot the player fires in the siege.
-    [HarmonyPatch(typeof(Player.FirearmController), nameof(Player.FirearmController.InitiateShot))]
-    internal static class CountShotsPatch
+    internal sealed class CountShotsPatch : ModulePatch
     {
-        [HarmonyPostfix]
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(Player.FirearmController), nameof(Player.FirearmController.InitiateShot));
+
+        [PatchPostfix]
         private static void Postfix(Player.FirearmController __instance)
         {
             if (SiegeAfterAction.Watching(__instance._player)) SiegeAfterAction.Shots++;

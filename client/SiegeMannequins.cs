@@ -12,12 +12,16 @@ using EFT.UI;
 using HarmonyLib;
 using UnityEngine;
 using Object = UnityEngine.Object;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
     /// <summary>What you look at to use a mannequin. Its gear is real loose loot kept out of sight, so what you take works like any pickup.</summary>
     internal sealed class SiegeMannequinPart : InteractableObject
     {
+        public SiegeMannequinPart(System.IntPtr pointer) : base(pointer) { }
+
         internal int Mannequin;
     }
 
@@ -72,7 +76,7 @@ namespace HideoutSiege
                         + string.Join(", ", stands.Select(a => $"{a.name} with {a.AreaLevels?.Length ?? 0} levels")) + ").");
                     return false;
                 }
-                points = area.AreaLevels[level].StashObjectsSpawnPoints;
+                points = area.AreaLevels[level].StashObjectsSpawnPoints.ToManagedDictionary();
                 if (profile.Inventory?.HideoutAreaStashes == null || !profile.Inventory.HideoutAreaStashes.TryGetValue(EAreaType.EquipmentPresetsStand, out stash) || stash == null)
                     stash = remembered;
                 if (stash == null) { Plugin.Log.LogWarning("[siege] The mannequins stay on the floor: the gear stands' stash wasn't seen before the raid."); return false; }
@@ -86,10 +90,10 @@ namespace HideoutSiege
                     if (here == 0) continue;
                     count += here;
                     var controller = new HideoutAreaStashController();
-                    controller.Init(null, me.InventoryController, null, area.AreaTemplate.stashGridStep, points, profile.Hideout.MannequinPoses);
+                    controller.Init(null, me.InventoryController, null, area.AreaTemplate.stashGridStep, points.ToIl2CppDictionary(), profile.Hideout.MannequinPoses);
                     controller.SetStash(one);
                     controllers.Add(controller);
-                    setting.Add(controller.UpdateStash());
+                    setting.Add(controller.UpdateStash().AsManaged());
                 }
                 return count > 0;
             }
@@ -156,7 +160,7 @@ namespace HideoutSiege
                 new InteractionAction
                 {
                     Name = Loc.T("gear.takeMannequin", part.Mannequin),
-                    Action = () => Plugin.Instance.StartCoroutine(SiegeGear.TakeLoadout(owner.Player, part.Mannequin)),
+                    Action = new System.Action(() => Plugin.Instance.StartCoroutine(SiegeGear.TakeLoadout(owner.Player, part.Mannequin))),
                 },
             };
             foreach (var loot in left)
@@ -164,9 +168,9 @@ namespace HideoutSiege
                 {
                     Name = "Take",
                     TargetName = loot.Name.Localized(),
-                    Action = () => Plugin.Instance.StartCoroutine(SiegeGear.TakeOne(owner.Player, loot, part.Mannequin)),
+                    Action = new System.Action(() => Plugin.Instance.StartCoroutine(SiegeGear.TakeOne(owner.Player, loot, part.Mannequin))),
                 });
-            return new AvailableInteractionState { Actions = actions };
+            return new AvailableInteractionState { Actions = actions.ToIl2CppList() };
         }
 
         private static List<LootItem> Loose(int mannequin) => Singleton<GameWorld>.Instance.LootList.OfType<LootItem>().Where(l => SiegeGear.MannequinOf(l) == mannequin).ToList();
@@ -211,17 +215,21 @@ namespace HideoutSiege
 
     // A magazine can't be taken with nowhere to put it, and the game just doesn't offer it. A rig full of empties is the usual reason,
     // so this offers to drop your emptiest one for it, and the log says what's really stopping it.
-    [HarmonyPatch(typeof(InteractionContextHelper), nameof(InteractionContextHelper.GetAvailableActions), new[] { typeof(GamePlayerOwner), typeof(LootItem) })]
-    internal static class MagazineSwapPatch
+    internal sealed class MagazineSwapPatch : ModulePatch
     {
-        [HarmonyPostfix]
-        private static void Postfix(GamePlayerOwner owner, LootItem lootItem, ref AvailableInteractionState __result)
+        // The LootItem one is a copy inside this.
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(InteractionContextHelper), nameof(InteractionContextHelper.GetAvailableActions), new[] { typeof(GamePlayerOwner), typeof(IInteractive) });
+
+        [PatchPostfix]
+        private static void Postfix(GamePlayerOwner owner, IInteractive interactive, ref AvailableInteractionState __result)
         {
+            var lootItem = (interactive as Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase)?.TryCast<LootItem>();
+            if (lootItem == null) return;
             if (!SiegeLauncher.InSiege || !(lootItem?.Item is Magazine magazine) || __result?.Actions == null) return;
             if (__result.Actions.Any(a => a.Name == "Take")) return;
             var player = owner.Player;
             var inventory = player.InventoryController;
-            var move = ItemManipulator.QuickFindAppropriatePlace(magazine, inventory, new[] { inventory.Inventory.Equipment }, ItemManipulator.EMoveItemOrder.PickUp, true);
+            var move = ItemManipulator.QuickFindAppropriatePlace(magazine, inventory, new[] { inventory.Inventory.Equipment }.ToIl2CppList<CompoundItem>(), ItemManipulator.EMoveItemOrder.PickUp, true);
             Plugin.Log.LogInfo($"[siege] No Take on a magazine: pickup supported {player.HandsController.SupportPickup()}, room {!move.Failed}, {move.Error}.");
             var spent = inventory.Inventory.Equipment.GetAllItems().OfType<Magazine>()
                 .Where(m => !(m.Parent.Container is Slot) && m.Count < magazine.Count).OrderBy(m => m.Count).FirstOrDefault();
@@ -229,7 +237,7 @@ namespace HideoutSiege
             __result.Actions.Add(new InteractionAction
             {
                 Name = Loc.T("gear.swapMagazine", spent.Count, spent.MaxCount),
-                Action = () => Plugin.Instance.StartCoroutine(SiegeGear.SwapMagazine(player, spent, lootItem)),
+                Action = new System.Action(() => Plugin.Instance.StartCoroutine(SiegeGear.SwapMagazine(player, spent, lootItem))),
             });
         }
     }

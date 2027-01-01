@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json.Nodes;
 using Comfort.Common;
 using EFT;
 using EFT.Interactive;
@@ -13,6 +14,8 @@ namespace HideoutSiege
     /// <summary>A room's desk or panel in a siege: the Surveillance room's watches the cameras, the Shutter control room's works the shutters.</summary>
     internal sealed class SiegeRoomDesk : InteractableObject
     {
+        public SiegeRoomDesk(System.IntPtr pointer) : base(pointer) { }
+
         internal string Room;
         /// <summary>The monitor it's in front of, if it's one's (its screen can be set to one camera).</summary>
         internal Transform Screen;
@@ -83,19 +86,19 @@ namespace HideoutSiege
                 {
                     object spot = room?.GetType().GetProperty("Spot")?.GetValue(room);
                     if (spot == null) continue;
-                    var json = Newtonsoft.Json.Linq.JObject.FromObject(spot);
-                    string name = (string)json["name"] ?? "";
+                    var json = Json.Tree(spot) as JsonObject;
+                    string name = json?["name"]?.ToString() ?? "";
                     if (name.IndexOf("tunnel", StringComparison.OrdinalIgnoreCase) >= 0) continue;
-                    void Add(Newtonsoft.Json.Linq.JToken d)
+                    void Add(JsonNode d)
                     {
-                        if (d == null || d.Type != Newtonsoft.Json.Linq.JTokenType.Object || !(d["position"] is Newtonsoft.Json.Linq.JArray p) || p.Count < 3) return;
+                        if (d == null || !(d is JsonObject) || !(d["position"] is JsonArray p) || p.Count < 3) return;
                         float width = (float?)d["width"] ?? 0f, height = (float?)d["height"] ?? 0f;
                         list.Add((new Vector3((float)p[0], (float)p[1], (float)p[2]), (float?)d["facing"] ?? 0f, width > 0f ? width : OrdinaryWidth, height > 0f ? height : OrdinaryHeight));
                     }
                     Add(json["door"]);
                     Add(json["opening"]);
-                    foreach (var more in json["moreDoors"] as Newtonsoft.Json.Linq.JArray ?? new Newtonsoft.Json.Linq.JArray()) Add(more["door"]);
-                    foreach (var link in json["links"] as Newtonsoft.Json.Linq.JArray ?? new Newtonsoft.Json.Linq.JArray()) Add(link);
+                    foreach (var more in json["moreDoors"] as JsonArray ?? new JsonArray()) Add(more["door"]);
+                    foreach (var link in json["links"] as JsonArray ?? new JsonArray()) Add(link);
                 }
             }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't read the rooms' doorways: " + e.Message); }
@@ -133,20 +136,20 @@ namespace HideoutSiege
                     object spot = t.GetProperty("Spot")?.GetValue(room);
                     var root = t.GetProperty("Root")?.GetValue(room) as Transform;
                     if (spot == null || root == null) continue;
-                    var json = Newtonsoft.Json.Linq.JObject.FromObject(spot);
+                    var json = Json.Tree(spot) as JsonObject;
                     var shape = new Shape
                     {
                         Id = (string)json["id"], Name = (string)json["name"], Root = root,
                         Size = t.GetProperty("Size")?.GetValue(room) is Vector3 v ? v : Vector3.zero, Floor = root.position.y,
                     };
-                    Vector2 Point(Newtonsoft.Json.Linq.JToken p) => p is Newtonsoft.Json.Linq.JArray a && a.Count >= 2 ? new Vector2((float)a[0], (float)a[a.Count >= 3 ? 2 : 1]) : Vector2.zero;
+                    Vector2 Point(JsonNode p) => p is JsonArray a && a.Count >= 2 ? new Vector2((float)a[0], (float)a[a.Count >= 3 ? 2 : 1]) : Vector2.zero;
                     var inside = json["room"];
-                    if (inside != null && inside.Type == Newtonsoft.Json.Linq.JTokenType.Object)
+                    if (inside != null && inside is JsonObject)
                     {
                         shape.Min = Point(inside["min"]);
                         shape.Max = Point(inside["max"]);
                         shape.Style = (string)inside["style"];
-                        foreach (var w in inside["pillarWalls"] as Newtonsoft.Json.Linq.JArray ?? new Newtonsoft.Json.Linq.JArray())
+                        foreach (var w in inside["pillarWalls"] as JsonArray ?? new JsonArray())
                             shape.Pillars.Add((Point(w["from"]), Point(w["to"])));
                     }
                     else
@@ -155,14 +158,14 @@ namespace HideoutSiege
                         shape.Min = new Vector2(root.position.x, root.position.z);
                         shape.Max = shape.Min + new Vector2(shape.Size.x, shape.Size.z);
                     }
-                    void Door(Newtonsoft.Json.Linq.JToken d)
+                    void Door(JsonNode d)
                     {
-                        if (d != null && d.Type == Newtonsoft.Json.Linq.JTokenType.Object && d["position"] is Newtonsoft.Json.Linq.JArray) shape.Doors.Add(Point(d["position"]));
+                        if (d != null && d is JsonObject && d["position"] is JsonArray) shape.Doors.Add(Point(d["position"]));
                     }
                     Door(json["door"]);
                     Door(json["opening"]);
-                    foreach (var more in json["moreDoors"] as Newtonsoft.Json.Linq.JArray ?? new Newtonsoft.Json.Linq.JArray()) Door(more["door"]);
-                    foreach (var link in json["links"] as Newtonsoft.Json.Linq.JArray ?? new Newtonsoft.Json.Linq.JArray()) Door(link);
+                    foreach (var more in json["moreDoors"] as JsonArray ?? new JsonArray()) Door(more["door"]);
+                    foreach (var link in json["links"] as JsonArray ?? new JsonArray()) Door(link);
                     list.Add(shape);
                 }
             }

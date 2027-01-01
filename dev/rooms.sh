@@ -83,6 +83,6 @@ mv "$T/client" $SPT/BepInEx/plugins/Fika && mv "$T/server" $SPT/SPT_Runtime/user
 mv "$T/HideoutSiege.Fika.dll" $SPT/BepInEx/plugins/HideoutSiege/ 2>/dev/null
 rmdir "$T"
 rm -rf $SPT/BepInEx/plugins/HideoutSiege.Dev
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'D:\Tushonka - Hideout Siege\build.ps1' 2>&1 | grep -E " error |Installed|failed"
+dotnet build 'D:\Tushonka - Hideout Siege\HideoutLastStand.csproj' -p:Install=true -nologo 2>&1 | grep -E " error |Installed|failed"
 cmp -s "$KEEP/profile.json" "$PROFILE" && cmp -s "$KEEP/config.cfg" "$CFG" && { [ ! -f "$KEEP/decor.json" ] || cmp -s "$KEEP/decor.json" "$DECOR"; } && [ -d $SPT/BepInEx/plugins/Fika ] && rm -rf "$KEEP" && echo "Profile, decor, settings and Fika are back as they were."
 grep -aE "\[siege\] (.*shutters|From the tunnel|.*tunnel there's no|Alarm|.*teammates|Won|Lost|They're coming early|.*motion sensors|.*cameras|Smoke|The smoke|This siege's events)|\[map\] (Rooms|.*doors stand)|\[test\] (Pictured the smoke|The smoke)|\[Error  :Tushonka|\[test\] (Pictured the siege|No )" dev/last_test_rooms.log | cut -d: -f2- | cut -c1-200 | tail -30

@@ -10,6 +10,7 @@ using BepInEx.Logging;
 using Comfort.Common;
 using EFT;
 using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace HideoutSiege
@@ -69,6 +70,7 @@ namespace HideoutSiege
                 BepInEx.Logging.Logger.Listeners.Add(new Listener());
                 Application.logMessageReceivedThreaded += Unity;
                 Application.quitting += Quit;
+                WatchHeld();
                 Plugin.Log.LogInfo("[trace] Writing the trace log to " + path + ".");
             }
             catch (Exception e)
@@ -126,13 +128,15 @@ namespace HideoutSiege
         // BepInEx's log: this mod's lines, the lines of the mods it works with, and any mod's warnings and errors.
         private sealed class Listener : ILogListener
         {
+            public LogLevel LogLevelFilter => LogLevel.All;
+
             public void LogEvent(object sender, LogEventArgs e)
             {
                 if (!running || e == null) return;
                 string source = e.Source?.SourceName ?? "?";
                 // Unity's own: taken with their stacks in Unity() instead.
                 if (source == "Unity Log") return;
-                bool mine = ReferenceEquals(e.Source, Plugin.Log);
+                bool mine = ReferenceEquals(e.Source, Plugin.Log.Source);
                 bool bad = (e.Level & (LogLevel.Warning | LogLevel.Error | LogLevel.Fatal)) != 0;
                 string text = e.Data?.ToString() ?? "";
                 if (!mine && !bad && !Partner(source, text)) return;
@@ -199,7 +203,15 @@ namespace HideoutSiege
 
         // ---- every game method the mod patches gets a finalizer ----
 
-        private static Harmony traceHarmony;
+        private sealed class ThrownPatch : TargetedPatch
+        {
+            internal ThrownPatch(MethodBase target) : base(target) { }
+
+            [PatchFinalizer]
+            [HarmonyPriority(Priority.Last)]
+            private static Exception Finalizer(Exception __exception, MethodBase __originalMethod) => Thrown(__exception, __originalMethod);
+        }
+
         private static readonly HashSet<MethodBase> wrapped = new HashSet<MethodBase>();
         private static float nextWrap;
         private static int wrapRounds;
@@ -208,20 +220,20 @@ namespace HideoutSiege
         internal static void WrapPatched()
         {
             if (!running) return;
-            if (traceHarmony == null) traceHarmony = new Harmony(Plugin.Id + ".trace");
-            var fin = new HarmonyMethod(typeof(SiegeTrace).GetMethod(nameof(Thrown), BindingFlags.NonPublic | BindingFlags.Static)) { priority = Priority.Last };
             int added = 0, failed = 0;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             foreach (var method in Harmony.GetAllPatchedMethods().ToList())
             {
                 if (method == null || wrapped.Contains(method)) continue;
                 var info = Harmony.GetPatchInfo(method);
-                if (info == null || !info.Owners.Any(o => o != traceHarmony.Id && o.StartsWith(Plugin.Id, StringComparison.Ordinal))) continue;
+                // Patched by this mod: a patch method of its own (other than this one).
+                if (info == null || !info.Prefixes.Concat(info.Postfixes).Concat(info.Finalizers)
+                    .Any(p => p.PatchMethod?.DeclaringType is Type t && t.Assembly == typeof(SiegeTrace).Assembly && t != typeof(ThrownPatch) && t.DeclaringType != typeof(UnloadFreeze))) continue;
                 wrapped.Add(method);
                 // Iterators and async methods: what they throw isn't thrown from here.
                 try
                 {
-                    traceHarmony.Patch(method, finalizer: fin);
+                    new ThrownPatch(method).Enable();
                     added++;
                 }
                 catch (Exception e)
@@ -232,6 +244,62 @@ namespace HideoutSiege
             }
             if (added > 0 || failed > 0)
                 Add("INF", "trace", $"Watching {wrapped.Count - failed} patched game methods for exceptions (+{added} now, {failed} couldn't be, {sw.ElapsedMilliseconds} ms).");
+        }
+
+        // ---- the game's objects managed code holds ----
+
+        // Asset unloading keeps every game object some mod's code still holds (Il2CppInterop roots them all): each unload says
+        // what they are. There were 185000 loading a practice siege (2026-12-24), against about 1500 at boot.
+        private static ConcurrentDictionary<IntPtr, WeakReference<Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase>> wrappers;
+
+        private static void WatchHeld()
+        {
+            try
+            {
+                wrappers = AccessTools.Field(AccessTools.TypeByName("Il2CppInterop.Runtime.Runtime.Il2CppObjectPool"), "s_cache")?.GetValue(null)
+                    as ConcurrentDictionary<IntPtr, WeakReference<Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase>>;
+                if (wrappers == null) Add("WRN", "trace", "Can't see what asset unloading keeps: Il2CppInterop has changed.");
+            }
+            catch (Exception e) { Add("WRN", "trace", "Can't see what asset unloading keeps: " + e.Message); }
+        }
+
+        /// <summary>An asset unload's about to stop the engine's threads (see UnloadFreeze).</summary>
+        internal static void Unloading(double? gatheredMs)
+        {
+            if (running && wrappers != null) Held(gatheredMs is double ms ? $"Asset unloading (gathered early, {ms:F0} ms) keeps" : "Asset unloading keeps");
+        }
+
+        // A managed delegate handed to the game: the method it calls says whose it is.
+        private static FieldInfo delegateHeld;
+        private static int heldAtLastCount;
+
+        // Managed only, no engine calls: it also runs inside the engine's unload.
+        private static void Held(string what)
+        {
+            try
+            {
+                var byType = new Dictionary<string, int>();
+                var byDelegate = new Dictionary<string, int>();
+                int n = 0;
+                foreach (var pair in wrappers)
+                {
+                    if (!pair.Value.TryGetTarget(out var held)) continue;
+                    n++;
+                    var type = held.GetType();
+                    string name = type.FullName ?? "?";
+                    byType[name] = byType.TryGetValue(name, out int had) ? had + 1 : 1;
+                    if (type.Name != "Il2CppToMonoDelegateReference") continue;
+                    delegateHeld ??= AccessTools.Field(type, "ReferencedDelegate");
+                    var m = (delegateHeld?.GetValue(held) as Delegate)?.Method;
+                    string from = m == null ? "?" : $"{m.DeclaringType?.FullName}.{m.Name}";
+                    byDelegate[from] = byDelegate.TryGetValue(from, out had) ? had + 1 : 1;
+                }
+                heldAtLastCount = wrappers.Count;
+                string Top(Dictionary<string, int> d, int count) => string.Join(", ", d.OrderByDescending(p => p.Value).Take(count).Select(p => $"{p.Key} {p.Value}"));
+                Add(n > 20000 ? "WRN" : "INF", "trace", $"{what} {n} game objects managed code holds: {Top(byType, 15)}."
+                    + (byDelegate.Count > 0 ? $" Delegates given to the game, by what they call: {Top(byDelegate, 10)}." : ""));
+            }
+            catch (Exception e) { Add("WRN", "trace", "Couldn't count the game objects managed code holds: " + e.Message); }
         }
 
         // ---- every frame ----
@@ -258,7 +326,7 @@ namespace HideoutSiege
             where = here;
             if (here != lastWhere)
             {
-                if (lastWhere != null) Add("INF", "trace", $"--- {lastWhere} → {here}");
+                if (lastWhere != null) Add("INF", "trace", $"--- {lastWhere} → {here}" + (Fov() is string fov ? $" ({fov})" : ""));
                 if (here == "menu" && lastWhere != null && lastWhere != "boot") Summary("back at the menu");
                 lastWhere = here;
                 worst = 0f;
@@ -283,6 +351,11 @@ namespace HideoutSiege
                 nextStatus = now + 30f;
                 float span = Mathf.Max(.01f, now - periodStart);
                 var parts = new List<string> { $"{frames / span:F0} fps (worst {worst * 1000f:F0} ms)", $"heap {GC.GetTotalMemory(false) / 1048576f:F0} MB" };
+                // Live and not yet collected alike: cheap enough every 30 s, and shows when they pile up.
+                if (wrappers != null) parts.Add($"{wrappers.Count} game object wrappers");
+                // Piling up: what they are, again only once they've grown by as many more.
+                if (wrappers != null && wrappers.Count - heldAtLastCount > 25000) Held("Piling up:");
+                if (Fov() is string fov) parts.Add(fov);
                 lock (gauges)
                     foreach (var g in gauges)
                         try { string v = g.Value(); if (!string.IsNullOrEmpty(v)) parts.Add(g.Key + " " + v); }
@@ -293,6 +366,18 @@ namespace HideoutSiege
                 periodStart = now;
             }
             ResetCosts();
+        }
+
+        // The camera's field of view against the player's setting: a siege didn't keep a player's 90 (2026-12-24).
+        private static string Fov()
+        {
+            try
+            {
+                var cam = EFT.CameraControl.CameraManager.Instance?.Camera;
+                if (cam == null || !Singleton<EFT.Settings.SettingsManager>.Instantiated) return null;
+                return $"FOV {cam.fieldOfView:F0}, setting {Singleton<EFT.Settings.SettingsManager>.Instance.Game.Settings.FieldOfView.Value}";
+            }
+            catch (Exception) { return null; }
         }
 
         private static bool Loading()
@@ -310,7 +395,7 @@ namespace HideoutSiege
             try
             {
                 var world = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null;
-                if (world is HideoutGameWorld) return SharedHideout.In ? "hideout shared" : "hideout own";
+                if (Interop.IsHideout(world)) return SharedHideout.In ? "hideout shared" : "hideout own";
                 if (world != null)
                 {
                     if (!SiegeLauncher.IsSiege(world.LocationId)) return "raid " + world.LocationId;

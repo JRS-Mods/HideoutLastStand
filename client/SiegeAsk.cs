@@ -6,6 +6,8 @@ using EFT.Interactive;
 using EFT.UI;
 using HarmonyLib;
 using UnityEngine;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
@@ -99,15 +101,15 @@ namespace HideoutSiege
             string what = loot.Name.Localized();
             var actions = new List<InteractionAction>
             {
-                new InteractionAction { Name = Loc.T("ask.forThis", name), Action = () => Ask(owner.Player, name, what, new[] { id }) },
+                new InteractionAction { Name = Loc.T("ask.forThis", name), Action = new System.Action(() => Ask(owner.Player, name, what, new[] { id })) },
             };
             if (loadout.Count > 1)
                 actions.Add(new InteractionAction
                 {
                     Name = Loc.T("ask.forMannequin", name, mannequin),
-                    Action = () => Ask(owner.Player, name, Loc.K("ask.mannequinLoadout", mannequin), loadout.Select(l => l.ItemId).ToArray()),
+                    Action = new System.Action(() => Ask(owner.Player, name, Loc.K("ask.mannequinLoadout", mannequin), loadout.Select(l => l.ItemId).ToArray())),
                 });
-            result = new AvailableInteractionState { Actions = actions };
+            result = new AvailableInteractionState { Actions = actions.ToIl2CppList() };
         }
 
         private static void Ask(Player me, string name, string what, string[] items)
@@ -193,13 +195,17 @@ namespace HideoutSiege
     }
 
     // After everything else has had its say about what's on offer for something lying about.
-    [HarmonyPatch(typeof(InteractionContextHelper), nameof(InteractionContextHelper.GetAvailableActions), new[] { typeof(GamePlayerOwner), typeof(LootItem) })]
-    internal static class AskFirstPatch
+    internal sealed class AskFirstPatch : ModulePatch
     {
-        [HarmonyPostfix]
+        // The LootItem one is a copy inside this.
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(InteractionContextHelper), nameof(InteractionContextHelper.GetAvailableActions), new[] { typeof(GamePlayerOwner), typeof(IInteractive) });
+
+        [PatchPostfix]
         [HarmonyPriority(Priority.Last)]
-        private static void Postfix(GamePlayerOwner owner, LootItem lootItem, ref AvailableInteractionState __result)
+        private static void Postfix(GamePlayerOwner owner, IInteractive interactive, ref AvailableInteractionState __result)
         {
+            var lootItem = (interactive as Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase)?.TryCast<LootItem>();
+            if (lootItem == null) return;
             if (!SiegeLauncher.InSiege || lootItem == null || owner?.Player == null) return;
             SiegeAsk.Gate(owner, lootItem, ref __result);
         }

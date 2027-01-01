@@ -14,12 +14,15 @@ using HarmonyLib;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using Object = UnityEngine.Object;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
     /// <summary>What you look at to load a placed sentry: a box round the gun, in the hideout.</summary>
     internal sealed class SiegeSentryInteractive : InteractableObject
     {
+        public SiegeSentryInteractive(System.IntPtr pointer) : base(pointer) { }
+
         internal Transform Decor;
     }
 
@@ -33,17 +36,16 @@ namespace HideoutSiege
     internal static class SiegeSentryLoad
     {
         private static readonly List<(Transform Decor, Bounds Box)> shown = new List<(Transform, Bounds)>();
-        private static readonly FieldInfo Windows = AccessTools.Field(typeof(ItemUiContext), "_windows");
         private static float nextLook;
         private static bool opening;
         private static HideoutPlayerOwner owner;
         private static HideoutScreenRear rear;
 
-        internal static void Patch(Harmony harmony)
+        internal static void Patch()
         {
             var actions = AccessTools.Method(typeof(InteractionContextHelper), nameof(InteractionContextHelper.GetAvailableActions), new[] { typeof(GamePlayerOwner), typeof(IInteractive) });
             if (actions == null) { Plugin.Log.LogWarning("[siege] The interaction prompt has moved: a sentry can only be loaded through its case in the stash."); return; }
-            harmony.Patch(actions, prefix: new HarmonyMethod(typeof(SiegeSentryLoad), nameof(Actions)));
+            new ActionsPatch(actions).Enable();
         }
 
         private static bool Actions(GamePlayerOwner owner, IInteractive interactive, ref AvailableInteractionState __result)
@@ -53,21 +55,29 @@ namespace HideoutSiege
             state.Actions.Add(new InteractionAction
             {
                 Name = Loc.T("sentry.load"),
-                Action = () =>
+                Action = new System.Action(() =>
                 {
                     try { owner?.ClearInteractionState(); } catch (Exception) { }
                     Open(here.Decor, owner as HideoutPlayerOwner);
-                },
+                }),
             });
             state.InitSelected();
             __result = state;
             return false;
         }
 
+        private sealed class ActionsPatch : TargetedPatch
+        {
+            internal ActionsPatch(MethodBase target) : base(target) { }
+
+            [PatchPrefix]
+            private static bool Prefix(GamePlayerOwner owner, IInteractive interactive, ref AvailableInteractionState __result) => Actions(owner, interactive, ref __result);
+        }
+
         /// <summary>Every frame in the hideout: once a second each placed sentry gets its box to look at; a click on the overview opens one.</summary>
         internal static void Update()
         {
-            if (SiegeLauncher.InSiege || !Singleton<GameWorld>.Instantiated || !(Singleton<GameWorld>.Instance is HideoutGameWorld))
+            if (SiegeLauncher.InSiege || !Singleton<GameWorld>.Instantiated || !Interop.IsHideout(Singleton<GameWorld>.Instance))
             {
                 shown.Clear();
                 owner = null;
@@ -155,7 +165,7 @@ namespace HideoutSiege
         {
             if (EventSystem.current == null) return false;
             var hits = new List<RaycastResult>();
-            EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = Input.mousePosition }, hits);
+            EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = Input.mousePosition }, hits.ToIl2CppList());
             return hits.Any(h => h.gameObject != null && !Huge(h.gameObject));
         }
 
@@ -238,8 +248,7 @@ namespace HideoutSiege
             {
                 var ui = ItemUiContext.Instance;
                 ui.OpenItem(box, new DefaultItemContext(box, EItemViewType.Inventory));
-                var open = Windows?.GetValue(ui) as IEnumerable;
-                window = open?.Cast<ItemUiContext.WindowData>().LastOrDefault(w => w.Item == box)?.Window?.transform as RectTransform;
+                window = ui._windows?.ToManagedList().LastOrDefault(w => w.Item == box)?.Window?.transform as RectTransform;
                 Dock(window);
                 if (!box.GetAllItems().Any(i => i is Magazine))
                     NotificationManager.DisplayMessageNotification(Loc.T("sentry.loadHint"));

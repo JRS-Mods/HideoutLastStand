@@ -403,7 +403,7 @@ namespace HideoutSiege.Dev
             if (phase == SiegePhase.Intermission && lastPhase != SiegePhase.Intermission) { breakStart = Time.time; breakWave = SiegeState.Wave; }
             if (phase != SiegePhase.Intermission && lastPhase == SiegePhase.Intermission && breakStart > 0f)
             {
-                float took = Time.time - breakStart, wanted = Plugin.WaveDelay.Value;
+                float took = Time.time - breakStart, wanted = SiegeRules.BetweenWaves;
                 Log($"The break after wave {breakWave} lasted {took:F0} s ({wanted:F0} s set). {Verdict(took >= wanted - 4f)}");
                 breakStart = -1f;
             }

@@ -2,8 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using EFT.Interactive;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
+using System.Text.Json.Serialization;
+using System.Text.Json.Nodes;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 using UnityEngine.AI;
 using Object = UnityEngine.Object;
@@ -122,6 +123,20 @@ namespace HideoutSiege
         }
 
         // Hideout Extensions' rooms, found by name so the siege works without it.
+        // Every "position" in a room's spot, however deep.
+        private static IEnumerable<JsonNode> Positions(JsonNode node)
+        {
+            if (node is JsonObject o)
+                foreach (var p in o)
+                {
+                    if (p.Key == "position") yield return p.Value;
+                    foreach (var deeper in Positions(p.Value)) yield return deeper;
+                }
+            else if (node is JsonArray a)
+                foreach (var item in a)
+                    foreach (var deeper in Positions(item)) yield return deeper;
+        }
+
         private static object Api(string member)
         {
             var type = ModTypes.Find("HideoutExtensions", "HideoutExtensions.HideoutExtensionsApi");
@@ -144,26 +159,27 @@ namespace HideoutSiege
                 var doorways = new List<Vector3>();
                 foreach (object spot in spots)
                 {
-                    JObject s = JObject.Parse(JsonConvert.SerializeObject(spot));
-                    var room = s["room"];
+                    var s = Json.Tree(spot) as JsonObject;
+                    var room = s?["room"] as JsonObject;
                     if (room?["min"] == null || room["max"] == null) continue;
-                    all.Add(((string)s["id"], (float)room["min"][0], (float)room["min"][1], (float)room["max"][0], (float)room["max"][1]));
-                    foreach (var token in s.SelectTokens("$..position"))
-                        if (token is JArray p && p.Count == 3) doorways.Add(new Vector3((float)p[0], (float)p[1], (float)p[2]));
-                    foreach (var token in s.SelectTokens("room.pillarWalls[*]"))
+                    all.Add((s["id"]?.ToString(), (float)room["min"][0], (float)room["min"][1], (float)room["max"][0], (float)room["max"][1]));
+                    foreach (var token in Positions(s))
+                        if (token is JsonArray p && p.Count == 3) doorways.Add(new Vector3((float)p[0], (float)p[1], (float)p[2]));
+                    foreach (var token in room["pillarWalls"] as JsonArray ?? new JsonArray())
                         foreach (string end in new[] { "from", "to" })
-                            if (token[end] is JArray p && p.Count == 2) doorways.Add(new Vector3((float)p[0], 0f, (float)p[1]));
+                            if (token is JsonObject wall && wall[end] is JsonArray p && p.Count == 2) doorways.Add(new Vector3((float)p[0], 0f, (float)p[1]));
                 }
                 foreach (object r in rooms)
                 {
                     object spot = r.GetType().GetProperty("Spot")?.GetValue(r);
                     if (spot == null) continue;
-                    JObject s = JObject.Parse(JsonConvert.SerializeObject(spot));
-                    string style = (string)s["room"]?["style"] ?? "hideout";
-                    if (style == "existing" || (string)s["id"] == TunnelId) continue;
+                    var s = Json.Tree(spot) as JsonObject;
+                    if (!(s?["room"] is JsonObject)) continue;
+                    string style = s["room"]["style"]?.ToString() ?? "hideout";
+                    if (style == "existing" || s["id"]?.ToString() == TunnelId) continue;
                     built.Add(new Room
                     {
-                        Id = (string)s["id"], Name = (string)s["name"], Style = style, Floor = (float?)s["room"]["floor"] ?? 0f,
+                        Id = s["id"]?.ToString(), Name = s["name"]?.ToString(), Style = style, Floor = (float?)s["room"]["floor"] ?? 0f,
                         X0 = (float)s["room"]["min"][0], Z0 = (float)s["room"]["min"][1], X1 = (float)s["room"]["max"][0], Z1 = (float)s["room"]["max"][1],
                     });
                 }
@@ -175,7 +191,7 @@ namespace HideoutSiege
                 var byRoom = new Dictionary<string, List<(Room room, Vector3 hole, Vector3 outward, Rect floor, float score)>>();
                 var turnedDown = new Dictionary<string, int>();
                 var inTheWay = new Dictionary<string, int>();
-                var overlaps = new Collider[8];
+                var overlaps = new Il2CppReferenceArray<Collider>(8);
                 void No(string why) => turnedDown[why] = turnedDown.TryGetValue(why, out int n) ? n + 1 : 1;
                 foreach (var room in built.OrderBy(r => r.Id))
                 {
@@ -242,27 +258,27 @@ namespace HideoutSiege
                     y = ground.point.y;
                 }
                 Vector3 into = -way;
-                var json = new JObject
+                var json = new JsonObject
                 {
                     ["id"] = TunnelId,
                     ["name"] = Loc.T("tunnel.name"),
                     ["description"] = Loc.T("tunnel.description"),
-                    ["room"] = new JObject
+                    ["room"] = new JsonObject
                     {
-                        ["min"] = new JArray(floorRect.xMin, floorRect.yMin), ["max"] = new JArray(floorRect.xMax, floorRect.yMax),
+                        ["min"] = new JsonArray(floorRect.xMin, floorRect.yMin), ["max"] = new JsonArray(floorRect.xMax, floorRect.yMax),
                         ["floor"] = y, ["height"] = 2.6f, ["lamps"] = 0, ["style"] = "basement",
                     },
-                    ["opening"] = new JObject
+                    ["opening"] = new JsonObject
                     {
                         ["from"] = target.Id,
-                        ["position"] = new JArray(holeAt.x, y, holeAt.z),
+                        ["position"] = new JsonArray(holeAt.x, y, holeAt.z),
                         ["facing"] = Mathf.Atan2(into.x, into.z) * Mathf.Rad2Deg,
                         ["width"] = HoleWidth, ["height"] = HoleHeight, ["open"] = true,
                     },
                 };
                 var add = ModTypes.Find("HideoutExtensions", "HideoutExtensions.HideoutExtensionsApi")?.GetMethod("AddRaidRoom");
                 if (add == null) { Plugin.Log.LogInfo("[siege] This Hideout Extensions can't add a tunnel (it needs 1.3 or later)."); return; }
-                string refused = add.Invoke(null, new object[] { json.ToString(Formatting.None) }) as string;
+                string refused = add.Invoke(null, new object[] { json.ToJsonString() }) as string;
                 if (refused != null) { Plugin.Log.LogWarning("[siege] The tunnel couldn't go in: " + refused); return; }
                 tunnelBuilt = true;
                 tunnelRoom = target.Name;
@@ -573,9 +589,6 @@ namespace HideoutSiege
             how = $"the {best.name.Replace("Extension ", "")} carried on over it";
             return true;
         }
-
-        /// <summary>What the built rooms' walls are made of, for the bits a blast throws off one.</summary>
-        internal static Material WallLook => WallMaterial();
 
         private static Material WallMaterial()
         {

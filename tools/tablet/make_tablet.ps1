@@ -7,7 +7,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$work = Join-Path $root 'dist\tablet_work'
+$work = Join-Path $root 'obj\tablet_work'
 $out = Join-Path $root 'assets\tablet'
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 New-Item -ItemType Directory -Force $work, $out | Out-Null

@@ -6,20 +6,23 @@ using System.Threading.Tasks;
 using Comfort.Common;
 using EFT;
 using HarmonyLib;
-using Newtonsoft.Json;
-using SPT.Common.Http;
+using System.Text.Json.Serialization;
+using SPTushonka.Common.Http;
 using UnityEngine;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
     /// <summary>Starts the siege's pieces when a siege raid begins, and clears them when it ends.</summary>
-    [HarmonyPatch(typeof(GameWorld), nameof(GameWorld.OnGameStarted))]
-    internal static class GameStartPatch
+    internal sealed class GameStartPatch : ModulePatch
     {
-        [HarmonyPostfix]
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(GameWorld), nameof(GameWorld.OnGameStarted));
+
+        [PatchPostfix]
         private static void Postfix(GameWorld __instance)
         {
-            if (!(__instance is HideoutGameWorld)) SiegeRadio.RaidStarted(SiegeLauncher.IsSiege(__instance.LocationId));
+            if (!Interop.IsHideout(__instance)) SiegeRadio.RaidStarted(SiegeLauncher.IsSiege(__instance.LocationId));
             if (!SiegeLauncher.IsSiege(__instance.LocationId)) return;
             try
             {
@@ -38,6 +41,9 @@ namespace HideoutSiege
                 SiegeBotCapPatch.Check();
                 SiegeHud.Black = 1f;
                 SiegeSounds.Hush(true);
+                SiegeFov.RaidStarted();
+                // How the siege plays, as the server has it: every game, as the host's director doesn't say it all.
+                Plugin.Instance.StartCoroutine(SiegeRules.Ask());
                 SiegeCharge.Load();
                 SiegeDefences.Load();
                 Plugin.Instance.StartCoroutine(StopWaitingInTheDark());
@@ -71,16 +77,16 @@ namespace HideoutSiege
         }
     }
 
-    [HarmonyPatch]
-    internal static class RackGearReportPatch
+    internal sealed class RackGearReportPatch : TargetedPatch
     {
-        [HarmonyTargetMethods]
-        private static IEnumerable<System.Reflection.MethodBase> Targets() => AccessTools.GetTypesFromAssembly(typeof(GameWorld).Assembly)
+        internal RackGearReportPatch(MethodBase target) : base(target) { }
+
+        internal static IEnumerable<System.Reflection.MethodBase> Targets() => AccessTools.GetTypesFromAssembly(typeof(GameWorld).Assembly)
             .Where(t => !t.IsInterface && !t.IsAbstract && typeof(IEftSession).IsAssignableFrom(t))
             .Select(t => AccessTools.DeclaredMethod(t, "LocalRaidEnded"))
             .Where(m => m != null && m.GetMethodBody() != null).Cast<System.Reflection.MethodBase>();
 
-        [HarmonyPrefix]
+        [PatchPrefix]
         private static void Prefix()
         {
             if (!SiegeLauncher.InSiege) return;
@@ -102,14 +108,14 @@ namespace HideoutSiege
         /// Put in by itself, not with the rest: it's on a generic class of the game's (and Fika's game), and if it couldn't go
         /// in, the others mustn't go without. Then leaving is losing, as it was.
         /// </summary>
-        internal static void Apply(Harmony harmony)
+        internal static void Apply()
         {
             int count = 0;
             foreach (var target in Targets())
             {
                 try
                 {
-                    harmony.Patch(target, prefix: new HarmonyMethod(typeof(BackOutPatch), nameof(Prefix)));
+                    new BackOutPrefixPatch(target).Enable();
                     count++;
                 }
                 catch (Exception e) { Plugin.Log.LogWarning($"[siege] Couldn't watch {target.DeclaringType?.Name}.Stop for leaving before the breach: {e.Message}"); }
@@ -130,6 +136,14 @@ namespace HideoutSiege
                 .Where(m => m != null && m.GetMethodBody() != null).Cast<System.Reflection.MethodBase>().Distinct().ToList();
         }
 
+        private sealed class BackOutPrefixPatch : TargetedPatch
+        {
+            internal BackOutPrefixPatch(MethodBase target) : base(target) { }
+
+            [PatchPrefix]
+            private static void Prefix(ref ExitStatus exitStatus, ref string exitName) => BackOutPatch.Prefix(ref exitStatus, ref exitName);
+        }
+
         private static void Prefix(ref ExitStatus exitStatus, ref string exitName)
         {
             if (exitStatus != ExitStatus.Left || !SiegeLauncher.InSiege || !SiegeExit.BeforeTheBreach || SiegeOwner.OnHeadless) return;
@@ -141,10 +155,11 @@ namespace HideoutSiege
         }
     }
 
-    [HarmonyPatch(typeof(GameWorld), nameof(GameWorld.Dispose))]
-    internal static class GameEndPatch
+    internal sealed class GameEndPatch : ModulePatch
     {
-        [HarmonyPrefix]
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(GameWorld), nameof(GameWorld.Dispose));
+
+        [PatchPrefix]
         private static void Prefix(GameWorld __instance)
         {
             MenuAlert.Refresh();
@@ -153,6 +168,8 @@ namespace HideoutSiege
             // The director first: stopped before anything it'd touch is cleared, so nothing of it runs after.
             SiegeDirector.End();
             SiegeCinematic.Active = false;
+            SiegeFov.RaidEnded();
+            BoarGuardsPatch.Reset();
             SiegeGun.ReportUsed();
             SiegeExit.Reset();
             HideoutCopy.HostLayout = null;
@@ -180,10 +197,11 @@ namespace HideoutSiege
     }
 
     // Backing out of the raid screens to the main menu puts your raid settings back.
-    [HarmonyPatch(typeof(MainMenuShowOperation), nameof(MainMenuShowOperation.ScreenChangeHandler))]
-    internal static class BackToMenuPatch
+    internal sealed class BackToMenuPatch : ModulePatch
     {
-        [HarmonyPostfix]
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(MainMenuShowOperation), nameof(MainMenuShowOperation.ScreenChangeHandler));
+
+        [PatchPostfix]
         private static void Postfix(EFT.UI.Screens.EEftScreenType eftScreenType)
         {
             MenuAlert.Screen = eftScreenType;
@@ -212,9 +230,11 @@ namespace HideoutSiege
             raid++;
         }
 
+        /// <summary>Which raid this is, counted: a wait begun in one knows when it's over.</summary>
+        internal static int Raid => raid;
+
         // How long the game gets to take you out before it's taken to have got stuck partway.
         private const float StuckAfter = 40f;
-        private static readonly System.Reflection.FieldInfo Dragging = AccessTools.Field(typeof(EFT.UI.ItemUiContext), "_dragItemContext");
 
         // Ends the raid. Fika won't let a host go before the people it's hosting, so the host waits for them to go first.
         internal static void Leave(ExitStatus status)
@@ -235,7 +255,15 @@ namespace HideoutSiege
             int mine = raid;
             var world = Singleton<GameWorld>.Instance;
             string exitName = status == ExitStatus.Survived ? Loc.T("exit.defended") : null;
-            var game = Singleton<AbstractGame>.Instance as BaseLocalGame<EftGamePlayerOwner>;
+            var game = Singleton<AbstractGame>.Instance?.TryCast<BaseLocalGame<EftGamePlayerOwner>>();
+            // Already on its way out: Fika's own extract key (F8 unless changed) ends the raid for someone it counts as dead
+            // or downed, and with the leave key on the same key both went. Asking again tore at what Fika had begun
+            // ("Could not find CoopHandler!").
+            if (game != null && (game.Status == GameStatus.Stopping || game.Status == GameStatus.Stopped))
+            {
+                Plugin.Log.LogInfo($"[siege] The raid's already ending ({game.Status}): not asked again.");
+                yield break;
+            }
             try
             {
                 if (game == null) { Plugin.Log.LogWarning("[siege] No game to leave."); yield break; }
@@ -266,7 +294,7 @@ namespace HideoutSiege
                 string profileId = game.PlayerOwner.Player.ProfileId;
                 // It got as far as the fade: what's left is the end itself.
                 if (game.Status == GameStatus.Stopping)
-                    game.GameEnd(profileId, status, exitName, 0f).ContinueWith(t => Plugin.Log.LogError("[siege] Finishing the raid failed: " + t.Exception),
+                    game.GameEnd(profileId, status, exitName, 0f).AsManaged().ContinueWith(t => Plugin.Log.LogError("[siege] Finishing the raid failed: " + t.Exception),
                         TaskContinuationOptions.OnlyOnFaulted);
                 // It didn't get going at all: ask again.
                 else game.Stop(profileId, status, exitName);
@@ -301,7 +329,7 @@ namespace HideoutSiege
             try
             {
                 var ui = EFT.UI.ItemUiContext.Instance;
-                return ui != null && Dragging?.GetValue(ui) != null;
+                return ui != null && ui._dragItemContext != null;
             }
             catch { return false; }
         }
@@ -323,6 +351,8 @@ namespace HideoutSiege
         // shared hideout yet.
         public SiegeBrief Other;
         public bool OtherShared;
+        // How the siege plays (the server's config.json).
+        public SiegeRulesSaid Rules;
     }
 
     public sealed class SiegeBrief
@@ -337,6 +367,8 @@ namespace HideoutSiege
         public List<SiegeWreckedPart> Wrecked = new List<SiegeWreckedPart>();
         public double Health, Energy, Hydration;
         public int Security, Medstation, Tier, MostTaken;
+        // The server's set that losing takes nothing from the stash (StashSafe), or knocks nothing down a level (LevelsSafe).
+        public bool StashSafe, LevelsSafe;
         // Empty for a lost siege; "declined" or "away" for a hideout nobody defended, and the share of its worth they took.
         public string Kind;
         public double Share;
@@ -385,24 +417,15 @@ namespace HideoutSiege
     /// <summary>The mod's conversation with its server half.</summary>
     internal static class SiegeBackend
     {
-        /// <summary>
-        /// What the game says of itself with each question: its language, so the server answers in it, and how often you
-        /// want your hideout invaded (none for the server's own).
-        /// </summary>
-        internal static string Hello
-        {
-            get
-            {
-                var (min, max) = SiegeFrequencies.Hours();
-                return JsonConvert.SerializeObject(new { Loc.Language, MinHours = min, MaxHours = max });
-            }
-        }
+        /// <summary>What the game says of itself with each question: its language, so the server answers in it.</summary>
+        internal static string Hello => Json.Write(new { Loc.Language });
 
-        /// <summary>The invasion frequency's been changed (F12): the server's told now, and the menu's countdown follows.</summary>
-        internal static void FrequencyChanged()
+        /// <summary>An invasion status, as the server sent it: with how the siege plays, which the game takes from it.</summary>
+        internal static SiegeStatus ReadStatus(string json)
         {
-            Fire(SiegeIds.RouteState, Hello);
-            MenuAlert.Refresh();
+            var status = string.IsNullOrEmpty(json) ? null : Json.Read<SiegeStatus>(json);
+            if (status?.Rules != null) SiegeRules.Apply(status.Rules);
+            return status;
         }
 
         internal static async Task<SiegeStatus> GetStatus()
@@ -410,7 +433,7 @@ namespace HideoutSiege
             try
             {
                 string json = await Task.Run(() => RequestHandler.PostJson(SiegeIds.RouteState, SiegeBackend.Hello));
-                return JsonConvert.DeserializeObject<SiegeStatus>(json);
+                return ReadStatus(json);
             }
             catch (Exception e)
             {
@@ -423,11 +446,11 @@ namespace HideoutSiege
 
         internal static void DefeatSeen() => Fire(SiegeIds.RouteDefeatSeen, "{}");
 
-        internal static void Damage(List<SiegeDamagePart> broke) => Fire(SiegeIds.RouteDamage, JsonConvert.SerializeObject(new { Damage = broke }));
+        internal static void Damage(List<SiegeDamagePart> broke) => Fire(SiegeIds.RouteDamage, Json.Write(new { Damage = broke }));
 
         internal static void Report(bool victory, int tier, int waves, int kills)
         {
-            Fire(SiegeIds.RouteResult, JsonConvert.SerializeObject(new SiegeResult
+            Fire(SiegeIds.RouteResult, Json.Write(new SiegeResult
             {
                 Victory = victory, Tier = tier, Waves = waves, Kills = kills, Difficulty = (int)SiegeModes.Current,
                 Objectives = SiegeState.Get("met").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).ToList(),
@@ -450,7 +473,7 @@ namespace HideoutSiege
             {
                 var attackers = waves.Select(w => new { Role = w.Role.ToString(), Difficulty = w.Difficulty.ToString() }).Distinct().ToList();
                 // And whether they're bringing gas this time (only then do they come with gas and masks), or smoke.
-                RequestHandler.PostJson(SiegeIds.RouteStolenExpect, JsonConvert.SerializeObject(new { Attackers = attackers, Gas = SiegeGas.ThisSiege, Smoke = SiegeEvents.SmokeThisSiege }));
+                RequestHandler.PostJson(SiegeIds.RouteStolenExpect, Json.Write(new { Attackers = attackers, Gas = SiegeGas.ThisSiege, Smoke = SiegeEvents.SmokeThisSiege }));
             }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't tell the server who's attacking (a stolen gun won't come back this time): " + e.Message); }
         }
@@ -472,7 +495,7 @@ namespace HideoutSiege
             if (mine)
                 foreach (var loot in world.LootList.OfType<EFT.Interactive.LootItem>())
                     // Still the loot's, not moved on to someone (a mannequin's loadout is taken by moving it, not picking it up).
-                    if (SiegeGear.IsRackGear(loot) && loot.Item != null && ReferenceEquals(loot.Item.Owner, loot.ItemOwner))
+                    if (SiegeGear.IsRackGear(loot) && loot.Item != null && Interop.Same(loot.Item.Owner, loot.ItemOwner))
                     {
                         lying++;
                         foreach (var item in loot.Item.GetAllItems())
@@ -505,11 +528,11 @@ namespace HideoutSiege
                     // Nothing at all from a friend helping: there's nothing of theirs on the racks to settle.
                     Untouched = mine ? untouched : null,
                     Pending = !held,
-                    Deposited = deposited.Count > 0 ? factory.TreeToFlatItems(deposited) : new JsonType.FlatItem[0],
-                    Added = added.Count > 0 ? factory.TreeToFlatItems(added) : new JsonType.FlatItem[0],
-                    Left = left.Count > 0 ? factory.TreeToFlatItems(left) : new JsonType.FlatItem[0],
+                    Deposited = deposited.Count > 0 ? factory.TreeToFlatItems(deposited.ToIl2CppList()).ToArray() : new JsonType.FlatItem[0],
+                    Added = added.Count > 0 ? factory.TreeToFlatItems(added.ToIl2CppList()).ToArray() : new JsonType.FlatItem[0],
+                    Left = left.Count > 0 ? factory.TreeToFlatItems(left.ToIl2CppList()).ToArray() : new JsonType.FlatItem[0],
                 };
-                RequestHandler.PostJson(SiegeIds.RouteGear, body.ToJson());
+                RequestHandler.PostJson(SiegeIds.RouteGear, Json.Write(body));
             }
             catch (Exception e) { Plugin.Log.LogWarning($"[siege] Couldn't report your rack gear: {e.Message}"); }
         }
@@ -593,7 +616,6 @@ namespace HideoutSiege
             }
         }
 
-        private static readonly System.Reflection.FieldInfo MenuOperation = AccessTools.Field(typeof(TarkovApplication), "_menuOperation");
         private static int askedOn = -1;
         private static bool atMenu;
 
@@ -603,10 +625,10 @@ namespace HideoutSiege
             if (askedOn == Time.frameCount) return atMenu;
             askedOn = Time.frameCount;
             atMenu = false;
-            if (Singleton<GameWorld>.Instantiated && !(Singleton<GameWorld>.Instance is HideoutGameWorld)) return false;
+            if (Singleton<GameWorld>.Instantiated && !Interop.IsHideout(Singleton<GameWorld>.Instance)) return false;
             var app = Singleton<ClientApplication<IEftSession>>.Instance as TarkovApplication;
             if (app?.Session?.Profile == null) return false;
-            return atMenu = MenuOperation?.GetValue(app) != null;
+            return atMenu = app._menuOperation != null;
         }
 
         internal static void Draw()
@@ -977,15 +999,29 @@ namespace HideoutSiege
             if (!away)
             {
                 if (repaint) SiegeUi.Fill(new Rect(x + hair, ry, w - 2f * hair, hair), new Color(1f, 1f, 1f, .07f * fade));
-                float fy = ry + pad * .75f, third = (w - 2f * pad - 2f * gap) / 3f;
-                var practice = new Rect(x + pad, fy, third, foot - 4f * unit);
-                var endless = new Rect(practice.xMax + gap, fy, third, practice.height);
-                var board = new Rect(endless.xMax + gap, fy, third, practice.height);
+                // Practice and endless only if the server has them on: the cards there are share the row. One the server's
+                // just switched off has its panel shut. The hidden ones' buttons are still made (nowhere), so the ones after
+                // keep their place in the GUI's count.
+                bool canPractice = SiegeRules.Practice, canEndless = SiegeRules.Endless;
+                if ((picking == SiegeLauncher.Practice && !canPractice) || (picking == SiegeLauncher.Endless && !canEndless)) { picking = null; pickList = false; }
+                int cards = 1 + (canPractice ? 1 : 0) + (canEndless ? 1 : 0);
+                float fy = ry + pad * .75f, each = (w - 2f * pad - (cards - 1) * gap) / cards, ownH = foot - 4f * unit, cx = x + pad;
+                Rect Card(bool on)
+                {
+                    if (!on) return new Rect(-10f, -10f, 0f, 0f);
+                    var r = new Rect(cx, fy, each, ownH);
+                    cx += each + gap;
+                    return r;
+                }
+                var practice = Card(canPractice);
+                var endless = Card(canEndless);
+                var board = Card(true);
                 string best = status.EndlessBest > 0 ? Loc.T("menu.endlessBest", status.EndlessBest) : Loc.T("hud.endless");
                 // The board's of the hideout the status is: your own outside the shared hideout.
                 string intel = !inShared && status.Known ? SiegeThreatBoard.Leader(status) : null;
                 foreach (var (rect, text, id) in new[] { (practice, Loc.T("menu.practice"), "practice"), (endless, best, "endless"), (board, intel != null ? Loc.T("menu.boardWho", intel) : Loc.T("board.title"), "board") })
                 {
+                    if (rect.width <= 0f) continue;
                     // The one whose hideout's being picked stays lit.
                     float h = Hover(id, rect.Contains(mouse) || picking == id);
                     if (!repaint) continue;
@@ -1003,8 +1039,8 @@ namespace HideoutSiege
                 // Asked again as it opens: polled every few minutes, it showed the last siege only after a trip into the shared
                 // hideout and back (a player's report).
                 if (GUI.Button(board, GUIContent.none, GUIStyle.none)) { SiegeThreatBoard.Open = true; picking = null; nextPoll = 0f; }
-                else if (GUI.Button(practice, GUIContent.none, GUIStyle.none)) Pick(SiegeLauncher.Practice, inShared);
-                else if (GUI.Button(endless, GUIContent.none, GUIStyle.none)) Pick(SiegeLauncher.Endless, inShared);
+                else if (GUI.Button(practice, GUIContent.none, GUIStyle.none) && canPractice) Pick(SiegeLauncher.Practice, inShared);
+                else if (GUI.Button(endless, GUIContent.none, GUIStyle.none) && canEndless) Pick(SiegeLauncher.Endless, inShared);
             }
             else picking = null;
             SiegeUiShield.Cover("card", card);

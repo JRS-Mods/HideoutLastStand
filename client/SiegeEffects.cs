@@ -6,6 +6,9 @@ using System.Text;
 using Comfort.Common;
 using EFT;
 using UnityEngine;
+using System.Reflection;
+using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
@@ -165,6 +168,8 @@ namespace HideoutSiege
     /// </summary>
     internal sealed class SiegeLights : MonoBehaviour
     {
+        public SiegeLights(System.IntPtr pointer) : base(pointer) { }
+
         // The mod's own lights aren't on the generator: flashlights, charges and blasts.
         internal const string OwnLight = "Hideout Siege";
         private readonly List<(Light Light, bool Enabled, float Intensity)> lights = new List<(Light, bool, float)>();
@@ -386,13 +391,15 @@ namespace HideoutSiege
     // An attacker kept waiting doesn't turn his gun's light or laser on (SiegeDirector.LightsOffWhileWaiting turns them off).
     // SAIN turned them on regardless of the game's 3 s between switches, the siege turned them off, and the stairs were full
     // of clicking and fiddling with attachments until they came in.
-    [HarmonyLib.HarmonyPatch(typeof(Player.FirearmController), nameof(Player.FirearmController.SetLightsState))]
-    internal static class WaitingLightsPatch
+    internal sealed class WaitingLightsPatch : ModulePatch
     {
-        [HarmonyLib.HarmonyPrefix]
-        private static bool Prefix(ref LightsState[] lightsStates, Player ____player, ref bool __result)
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(Player.FirearmController), nameof(Player.FirearmController.SetLightsState));
+
+        [PatchPrefix]
+        private static bool Prefix(Player.FirearmController __instance, ref Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<LightsState> lightsStates, ref bool __result)
         {
-            if (lightsStates == null || ____player == null || !____player.IsAI || !SiegeDirector.IsKeptDark(____player)) return true;
+            var player = __instance?._player;
+            if (lightsStates == null || player == null || !player.IsAI || !SiegeDirector.IsKeptDark(player)) return true;
             if (!lightsStates.Any(s => s.IsActive)) return true;
             lightsStates = lightsStates.Where(s => !s.IsActive).ToArray();
             if (lightsStates.Length > 0) return true;
@@ -402,12 +409,13 @@ namespace HideoutSiege
     }
 
     // In the dark they can't see far by their gun's light, and hardly at all without one. Night vision sees through it.
-    [HarmonyLib.HarmonyPatch(typeof(LookSensor), nameof(LookSensor.CalcVisibleDistance))]
-    internal static class DarkSightPatch
+    internal sealed class DarkSightPatch : ModulePatch
     {
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(LookSensor), nameof(LookSensor.CalcVisibleDistance));
+
         private const float ByTheirLight = 20f, Blind = 4f;
 
-        [HarmonyLib.HarmonyPostfix]
+        [PatchPostfix]
         private static void Postfix(LookSensor __instance)
         {
             if (!SiegeLights.PowerOut || SiegeNvg.Wearing(__instance._botOwner)) return;

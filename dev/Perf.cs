@@ -32,8 +32,7 @@ namespace HideoutSiege.Dev
         internal static void Setup()
         {
             if (!On) return;
-            Plugin.PrepTime.Value = 300f;
-            Plugin.VaryPrep.Value = false;
+            DevDriver.TestRules(() => { SiegeRules.Prepare = 300f; SiegeRules.VaryPrep = false; });
             SiegeWarmup.TestOff = Environment.GetEnvironmentVariable("SIEGE_PERF_NOWARM") != null;
             Say($"This run: the rehearsal {(SiegeWarmup.TestOff ? "OFF" : "on")}, 300 s to prepare.");
         }

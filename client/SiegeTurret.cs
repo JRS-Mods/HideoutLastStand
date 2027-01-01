@@ -5,6 +5,7 @@ using Comfort.Common;
 using EFT;
 using EFT.Interactive;
 using EFT.InventoryLogic;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 
 namespace HideoutSiege
@@ -18,6 +19,8 @@ namespace HideoutSiege
     /// </summary>
     internal sealed class SiegeTurret : MonoBehaviour
     {
+        public SiegeTurret(System.IntPtr pointer) : base(pointer) { }
+
         // Left to itself it's a deterrent, not a wave-clearer: slow to swing and settle, short bursts that scatter, and a case
         // that runs dry. Someone on it does far better.
         private const float TurnSpeed = 55f, AimedWithin = 2.5f, Spread = 1.8f, ShotGap = .1f, BurstPause = 1.3f;
@@ -50,7 +53,7 @@ namespace HideoutSiege
         private float seenSince, nextShot, nextLook, lastSeen, nextSay, lastFired = -100f;
         // Whose it is: the player who put it down. Its shots are theirs (as their Player if they're in the raid) and so are its kills.
         private string placer;
-        private readonly RaycastHit[] hits = new RaycastHit[16];
+        private readonly Il2CppStructArray<RaycastHit> hits = new Il2CppStructArray<RaycastHit>(16);
         private int burstLeft = Burst;
         // Why the last look found nobody, for the log.
         private int seen, tooFar, outOfArc, blocked, covered;
@@ -323,7 +326,7 @@ namespace HideoutSiege
         {
             int count = Physics.RaycastNonAlloc(from, way, hits, distance - .3f, LayersMaskController.HighPolyWithTerrainMask, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < count; i++)
-                if (!hits[i].collider.transform.IsChildOf(transform)) return true;
+                if (hits[i].collider is Collider c && !c.transform.IsChildOf(transform)) return true;
             return false;
         }
 
@@ -376,7 +379,8 @@ namespace HideoutSiege
             var by = Shooter(world);
             try
             {
-                if (round != null) world.SharedBallisticsCalculator.Shoot(round, muzzle.position, shot, by?.ProfileId, gun.Item, 1f, 0);
+                // The fourth is where it leaves the barrel (the fireport, for a player's gun): the same place, for a sentry.
+                if (round != null) world.SharedBallisticsCalculator.Shoot(round, muzzle.position, shot, muzzle.position, by?.RaidId ?? 0, gun.Item, 1f, 0);
                 else Plugin.Log.LogWarning($"[siege] Sentry {index + 1} couldn't make a round from {template}.");
             }
             catch (System.Exception e) { Plugin.Log.LogWarning($"[siege] Sentry {index + 1} misfired: " + e.Message); }

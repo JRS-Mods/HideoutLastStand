@@ -1,8 +1,11 @@
 using System.Linq;
 using EFT;
 using HarmonyLib;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 using UnityEngine.AI;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
@@ -15,7 +18,7 @@ namespace HideoutSiege
     /// </summary>
     internal static class SiegeMoves
     {
-        private static readonly RaycastHit[] hits = new RaycastHit[16];
+        private static readonly Il2CppStructArray<RaycastHit> hits = new Il2CppStructArray<RaycastHit>(16);
         private static float nextNote;
         private static int stopped;
 
@@ -148,10 +151,11 @@ namespace HideoutSiege
     // nothing follows. So a bot came through the tunnel's wall and stood behind the earth bank (the room's door was in
     // range), or came in the front door and walked off the other way toward one. The siege handles doors itself (a shut
     // one is off its floor and gets blown), so its attackers leave them to it.
-    [HarmonyPatch(typeof(BotDoorOpener), nameof(BotDoorOpener.UpdateDoorInteractionStatus))]
-    internal static class NoDoorDetourPatch
+    internal sealed class NoDoorDetourPatch : ModulePatch
     {
-        [HarmonyPrefix]
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(BotDoorOpener), nameof(BotDoorOpener.UpdateDoorInteractionStatus));
+
+        [PatchPrefix]
         private static bool Prefix(BotDoorOpener __instance, ref DoorInteractionStatus __result)
         {
             var bot = __instance._owner;
@@ -162,10 +166,11 @@ namespace HideoutSiege
         }
     }
 
-    [HarmonyPatch(typeof(BotDoorOpener), nameof(BotDoorOpener.TryPassCurrentDoor))]
-    internal static class NoDoorPassPatch
+    internal sealed class NoDoorPassPatch : ModulePatch
     {
-        [HarmonyPrefix]
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(BotDoorOpener), nameof(BotDoorOpener.TryPassCurrentDoor));
+
+        [PatchPrefix]
         private static bool Prefix(BotDoorOpener __instance, ref bool __result)
         {
             if (!SiegeMoves.Attacker(__instance._owner)) return true;
@@ -175,12 +180,13 @@ namespace HideoutSiege
     }
 
     // Whether an attacker's legs have had their physics step lately, or another mod's skipped it: for the log when he's stuck.
-    [HarmonyPatch(typeof(BotMover), nameof(BotMover.ManualFixedUpdate))]
-    internal static class LegsRanPatch
+    internal sealed class LegsRanPatch : ModulePatch
     {
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(BotMover), nameof(BotMover.ManualFixedUpdate));
+
         internal static readonly System.Collections.Generic.Dictionary<BotOwner, (float Ran, float Skipped)> Last = new System.Collections.Generic.Dictionary<BotOwner, (float, float)>();
 
-        [HarmonyPostfix]
+        [PatchPostfix]
         private static void Postfix(BotMover __instance, bool __runOriginal)
         {
             var bot = __instance._owner;
@@ -190,11 +196,13 @@ namespace HideoutSiege
         }
     }
 
-    [HarmonyPatch(typeof(BotMover), nameof(BotMover.SetMoverState))]
-    internal static class NoNearDoorStatePatch
+    internal sealed class NoNearDoorStatePatch : ModulePatch
     {
-        [HarmonyPrefix]
-        private static bool Prefix(BotMover __instance, EBotMoverState state)
+        // BotMover.SetMoverState is a copy of this.
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(BotMoverStateMachine), nameof(BotMoverStateMachine.SetState));
+
+        [PatchPrefix]
+        private static bool Prefix(BotMoverStateMachine __instance, EBotMoverState state)
         {
             if (state != EBotMoverState.NearDoor || !SiegeMoves.Attacker(__instance._owner)) return true;
             if (SiegeMoves.DoorDetours++ == 0) Plugin.Log.LogInfo("[siege] Kept an attacker on the siege's route rather than the game's walk to a door.");
@@ -203,10 +211,11 @@ namespace HideoutSiege
     }
 
     // The game's walking puts a bot back on the floor's mesh after each step. Not through anything solid.
-    [HarmonyPatch(typeof(BotMover), nameof(BotMover.CastFromPos))]
-    internal static class MoverStaysThisSidePatch
+    internal sealed class MoverStaysThisSidePatch : ModulePatch
     {
-        [HarmonyPrefix]
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(BotMover), nameof(BotMover.CastFromPos));
+
+        [PatchPrefix]
         private static bool Prefix(BotMover __instance, Vector3 posiblePos, ref EBotLinkResult __result)
         {
             if (!SiegeMoves.Watching(__instance)) return true;
@@ -223,19 +232,20 @@ namespace HideoutSiege
 
     // With no floor close by, the game jumps a bot to the nearest floor it can find, as far as 100 m away. Only to floor
     // close by with nothing solid between, or it stays where it is.
-    [HarmonyPatch(typeof(BotMover), nameof(BotMover.FindBetterPosition))]
-    internal static class MoverNoLongJumpPatch
+    internal sealed class MoverNoLongJumpPatch : ModulePatch
     {
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(BotMover), nameof(BotMover.FindBetterPosition));
+
         private const float Furthest = 2f;
 
-        [HarmonyPostfix]
-        private static void Postfix(BotMover __instance, ref Vector3 __result)
+        [PatchPostfix]
+        private static void Postfix(BotMover __instance, bool __result, ref Vector3 betterPosition)
         {
-            if (!SiegeMoves.Watching(__instance)) return;
+            if (!__result || !SiegeMoves.Watching(__instance)) return;
             Vector3 from = __instance._owner.Position;
-            if ((__result - from).sqrMagnitude <= Furthest * Furthest && SiegeMoves.Clear(from, __result)) return;
-            Vector3 wanted = __result;
-            __result = SiegeMoves.FloorThisSide(from, 1.5f, out var near) ? near : from;
+            if ((betterPosition - from).sqrMagnitude <= Furthest * Furthest && SiegeMoves.Clear(from, betterPosition)) return;
+            Vector3 wanted = betterPosition;
+            betterPosition = SiegeMoves.FloorThisSide(from, 1.5f, out var near) ? near : from;
             SiegeMoves.Note(__instance._owner, from, wanted, "the game's jump back to the floor");
         }
     }
@@ -244,16 +254,17 @@ namespace HideoutSiege
     // starts by putting him at the beginning of the route: for one waiting in the tunnel, the nearest patrol point was the
     // tunnel's mouth, or a room beside it (where one turned up in the Rest Space). With BigBrain, his patrol even runs while
     // he waits. So nobody waiting is sent anywhere: the siege moves him itself when it's his turn.
-    [HarmonyPatch]
-    internal static class WaitingGoNowherePatch
+    internal sealed class WaitingGoNowherePatch : TargetedPatch
     {
-        private static System.Collections.Generic.IEnumerable<System.Reflection.MethodBase> TargetMethods()
+        internal WaitingGoNowherePatch(MethodBase target) : base(target) { }
+
+        internal static System.Collections.Generic.IEnumerable<System.Reflection.MethodBase> Targets()
         {
             foreach (var m in AccessTools.GetDeclaredMethods(typeof(BotMover)))
                 if (m.Name == nameof(BotMover.GoToPoint) && m.ReturnType == typeof(NavMeshPathStatus)) yield return m;
         }
 
-        [HarmonyPrefix]
+        [PatchPrefix]
         private static bool Prefix(BotMover __instance, ref NavMeshPathStatus __result)
         {
             if (!Holding(__instance)) return true;
@@ -268,10 +279,11 @@ namespace HideoutSiege
         }
     }
 
-    [HarmonyPatch(typeof(BotMover), nameof(BotMover.GoToByWay))]
-    internal static class WaitingNoWayPatch
+    internal sealed class WaitingNoWayPatch : ModulePatch
     {
-        [HarmonyPrefix]
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(BotMover), nameof(BotMover.GoToByWay));
+
+        [PatchPrefix]
         private static bool Prefix(BotMover __instance) => !WaitingGoNowherePatch.Holding(__instance);
     }
 }

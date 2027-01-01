@@ -8,6 +8,8 @@ namespace HideoutSiege
     /// <summary>A breaching charge: carried in a hand, set on a door, then blinking and beeping faster until it goes off.</summary>
     internal sealed class SiegeCharge : MonoBehaviour
     {
+        public SiegeCharge(System.IntPtr pointer) : base(pointer) { }
+
         private const float PlaceSeconds = .7f;
         private const float BeepsFrom = 10f, HurriesFrom = 3f, SolidFrom = .6f;
         private const float BackOfOldCharge = .035f;

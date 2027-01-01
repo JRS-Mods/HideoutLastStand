@@ -5,8 +5,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using EFT;
-using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using System.Text.Json.Nodes;
+using SPTushonka.Common.Http;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -31,6 +31,8 @@ namespace HideoutSiege
 
         private sealed class Puppet : MonoBehaviour
         {
+            public Puppet(System.IntPtr pointer) : base(pointer) { }
+
             internal EFT.UI.PlayerModelLoader Loader;
             internal string Name, Id;
             internal Vector3 Target;
@@ -155,12 +157,12 @@ namespace HideoutSiege
             string problem = null;
             if (!looks.TryGetValue(other.ProfileId, out look))
             {
-                var asking = Task.Run(() =>
-                {
-                    try { look = Look(other.Aid); }
-                    catch (Exception e) { problem = e.Message; }
-                });
+                // Only the asking off the game's thread: what's made of the answer is the game's.
+                string aid = other.Aid;
+                var asking = Task.Run(() => RequestHandler.PostJson("/client/profile/view", new JsonObject { ["accountId"] = aid }.ToJsonString()));
                 while (!asking.IsCompleted) yield return null;
+                try { look = Look(asking.Result); }
+                catch (Exception e) { problem = e.GetBaseException().Message; }
                 if (look != null && !look.IsEmpty()) looks[other.ProfileId] = look;
             }
             if (look == null || look.IsEmpty() || root == null)
@@ -181,7 +183,7 @@ namespace HideoutSiege
             puppet.LastHeard = Time.unscaledTime;
             puppet.Loader = new EFT.UI.PlayerModelLoader();
             Task loadingModel;
-            try { loadingModel = puppet.Loader.Load(look, null, 0f, ThirdPersonCustomizationFilter.Default, null, CancellationToken.None, Vector3.zero, holder.transform, 0, true); }
+            try { loadingModel = puppet.Loader.Load(look, null, 0f, ThirdPersonCustomizationFilter.Default, null, Il2CppSystem.Threading.CancellationToken.None, Vector3.zero, holder.transform, 0, true).AsManaged(); }
             catch (Exception e)
             {
                 Plugin.Log.LogWarning($"[siege] shared: couldn't dress {other.Name}: {e.Message}");
@@ -208,12 +210,11 @@ namespace HideoutSiege
         }
 
         // How someone looks: the server gives their profile as the game's "view another player" profile.
-        private static PlayerVisualRepresentation Look(string aid)
+        private static PlayerVisualRepresentation Look(string text)
         {
-            string body = new JObject { ["accountId"] = aid }.ToString(Newtonsoft.Json.Formatting.None);
-            var answer = JToken.Parse(RequestHandler.PostJson("/client/profile/view", body) ?? "{}");
-            var data = answer.Type == JTokenType.Object && answer["data"] != null ? answer["data"] : answer;
-            if (data == null || data.Type != JTokenType.Object) throw new Exception((string)answer["errmsg"] ?? "no profile");
+            var answer = Json.Parse(text ?? "{}");
+            var data = answer is JsonObject && answer["data"] != null ? answer["data"] : answer;
+            if (!(data is JsonObject)) throw new Exception((answer as JsonObject)?["errmsg"]?.ToString() ?? "no profile");
             var profile = data.ToString().ParseJsonTo<OtherPlayerProfileDescriptor>();
             if (profile?.Info == null || profile.Customization == null || profile.Equipment == null) return null;
             var info = new JsonType.PlayerInfo { Nickname = profile.Info.Nickname, Side = profile.Info.Side };

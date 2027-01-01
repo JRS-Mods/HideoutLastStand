@@ -4,8 +4,8 @@ using System.Linq;
 using System.Threading.Tasks;
 using Comfort.Common;
 using EFT;
-using Newtonsoft.Json;
-using SPT.Common.Http;
+using System.Text.Json.Serialization;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace HideoutSiege
@@ -26,14 +26,14 @@ namespace HideoutSiege
         {
             if (Time.unscaledTime < next) return;
             next = Time.unscaledTime + 1f;
-            var world = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance as HideoutGameWorld : null;
+            var world = Interop.HideoutWorld;
             if (world == null || SiegeLauncher.InSiege || !SiegeDecor.Installed) { looked = null; return; }
             // Decor mode open, or closed in the last few seconds (a placing is kept as it's let go): what appears now is this game's doing.
             if (SiegeDecor.DecorOn) recordingUntil = Time.unscaledTime + 3f;
             bool recording = Time.unscaledTime <= recordingUntil;
             var ids = new HashSet<string>(SiegeDecor.Raw(SiegeGun.DecorKey).Select(SiegeDecor.IdOf).Where(id => id != null));
             // A hideout just loaded (or reloaded with the others' changes): what's in it is what it is, nobody's doing of ours.
-            if (!ReferenceEquals(world, looked))
+            if (!Interop.Same(world, looked))
             {
                 looked = world;
                 seen.Clear();
@@ -55,7 +55,7 @@ namespace HideoutSiege
 
         private static void Tell(string id, List<string> gone)
         {
-            string body = JsonConvert.SerializeObject(new { Id = id, Gone = gone });
+            string body = Json.Write(new { Id = id, Gone = gone });
             Task.Run(() =>
             {
                 try { RequestHandler.PostJson(SiegeIds.RouteSentryPlaced, body); }

@@ -5,8 +5,8 @@ using System.Threading.Tasks;
 using Comfort.Common;
 using EFT;
 using EFT.Hideout;
-using Newtonsoft.Json;
-using SPT.Common.Http;
+using System.Text.Json.Serialization;
+using SPTushonka.Common.Http;
 
 namespace HideoutSiege
 {
@@ -23,6 +23,10 @@ namespace HideoutSiege
             public Dictionary<string, int> Levels;
             public Dictionary<string, string> Surfaces;
             public Dictionary<string, string> Copies;
+            // The siege they started: "" for the invasion, "practice", "endless" or "shared"; and "shared" if it's of the
+            // shared hideout. Missing from an older server.
+            public string Mode;
+            public string Place;
         }
 
         private static bool asked;
@@ -54,7 +58,7 @@ namespace HideoutSiege
             try
             {
                 string json = RequestHandler.PostJson(SiegeIds.RouteOwner, "{}");
-                var layout = string.IsNullOrEmpty(json) ? null : JsonConvert.DeserializeObject<Layout>(json);
+                var layout = string.IsNullOrEmpty(json) ? null : Json.Read<Layout>(json);
                 if (string.IsNullOrEmpty(layout?.ProfileId) || layout.Levels == null) return;
                 HostingFor = layout.ProfileId;
                 var levels = new Dictionary<EAreaType, int>();
@@ -66,7 +70,11 @@ namespace HideoutSiege
                 HideoutCopy.HostLayout = levels;
                 HideoutCopy.HostPack = pack;
                 HideoutCopy.HostCopies = layout.Copies ?? new Dictionary<string, string>();
-                Plugin.Log.LogInfo($"[siege] Hosting the siege for {HostingFor}: their hideout, {levels.Count} stations, {pack.Count} surfaces, {HideoutCopy.HostCopies.Count} other parts.");
+                // Which siege it is was said in their game, as they started it: nothing's said here, so an endless ran here
+                // as the invasion's set waves.
+                SiegeLauncher.Mode = layout.Mode ?? "";
+                SiegeLauncher.Place = layout.Place ?? "";
+                Plugin.Log.LogInfo($"[siege] Hosting the siege for {HostingFor}: {(SiegeLauncher.Mode == "" ? "the invasion" : SiegeLauncher.Mode)}{(SiegeLauncher.Place == "" ? "" : " of the shared hideout")}, their hideout, {levels.Count} stations, {pack.Count} surfaces, {HideoutCopy.HostCopies.Count} other parts.");
             }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't ask the server whose siege this is: " + e.Message); }
         }
@@ -88,7 +96,7 @@ namespace HideoutSiege
                 };
             }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't read your hideout for the server: " + e.Message); return; }
-            string json = JsonConvert.SerializeObject(body);
+            string json = Json.Write(body);
             Task.Run(() =>
             {
                 try { RequestHandler.PostJson(SiegeIds.RouteLayout, json); }
@@ -98,6 +106,12 @@ namespace HideoutSiege
 
         internal static void Reset()
         {
+            // A headless never starts a siege itself: the last one's mode isn't the next one's.
+            if (HostingFor != null)
+            {
+                SiegeLauncher.Mode = "";
+                SiegeLauncher.Place = "";
+            }
             asked = false;
             HostingFor = null;
             Said = null;

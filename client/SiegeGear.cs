@@ -28,6 +28,8 @@ namespace HideoutSiege
         private static float nextBindCheck;
         private static bool laidOut, putAway;
         private static Func<LootItem, bool> placing;
+        // One game delegate made once, so taking it off again finds the same one.
+        private static GlobalEventDispatcher.ThrowItemDelegate placer;
         private static int placed;
 
         // Done, including when something went wrong with it and there's nothing more to wait for.
@@ -38,7 +40,7 @@ namespace HideoutSiege
 
         /// <summary>Those of them still lying loose somewhere in the hideout: not on you, not on anyone, not in anything.</summary>
         internal static List<Item> LeftLying(Player me) =>
-            LaidOut.Where(item => item?.Owner != null && ReferenceEquals(item.Owner.RootItem, item) && !ReferenceEquals(item.Owner, me?.InventoryController)).ToList();
+            LaidOut.Where(item => item?.Owner != null && Interop.Same(item.Owner.RootItem, item) && !Interop.Same(item.Owner, me?.InventoryController)).ToList();
 
         /// <summary>
         /// As getting ready starts: where your things are, if they were put on the racks (you wake up without them, and it
@@ -69,10 +71,17 @@ namespace HideoutSiege
             var controller = me.InventoryController;
             var equipment = controller.Inventory.Equipment;
 
+            // The gun you spawned holding is still being drawn, here and in the host's copy of you. Put away before that's
+            // finished, or with the gun moved while the host still has it in your hands, the host is left thinking it's
+            // being changed, and refuses it ever after ("is currently being modified"): you could draw it, but not fire it.
+            yield return HandsStill(controller, 5f);
+            if (Net.IsClient) yield return new WaitForSeconds(HostCatchesUp);
             bool handsFree = false;
             me.SetEmptyHands(_ => handsFree = true);
             float giveUp = Time.time + 4f;
             while (!handsFree && Time.time < giveUp) yield return null;
+            yield return HandsStill(controller, 2f);
+            if (Net.IsClient) yield return new WaitForSeconds(HostCatchesUp);
 
             var guns = Guns.Select(slot => equipment.GetSlot(slot).ContainedItem).Where(item => item != null).ToList();
             var gear = Gear.Select(slot => equipment.GetSlot(slot).ContainedItem).Where(item => item != null).ToList();
@@ -105,7 +114,8 @@ namespace HideoutSiege
             LaidOut.AddRange(everything.Select(e => e.Item));
 
             Vector2 facing = me.Rotation;
-            world.OnThrowItem += Place;
+            placer ??= (System.Action<LootItem>)Place;
+            world.OnThrowItem += placer;
             int thrown = 0;
             placed = 0;
             foreach (var (item, spot) in everything)
@@ -121,7 +131,7 @@ namespace HideoutSiege
                 thrown++;
             }
             placing = null;
-            world.OnThrowItem -= Place;
+            world.OnThrowItem -= placer;
             // In co-op it's still this player's: anyone else asks before taking it.
             SiegeAsk.Announce(me.ProfileId, LaidOut.Select(item => item.Id).ToArray());
             PutUpRackGear(world, controller, racks);
@@ -174,7 +184,7 @@ namespace HideoutSiege
             {
                 var item = loot.Item;
                 yield return Move(me, item, mannequin);
-                if (item.Owner == me.InventoryController) taken++;
+                if (Interop.Same(item.Owner, me.InventoryController)) taken++;
             }
             me.UpdateInteractionCast();
             SiegeState.Notify(taken == loadout.Count ? Loc.T("gear.loadoutTaken") : Loc.T("gear.tookSome", taken, loadout.Count));
@@ -185,18 +195,18 @@ namespace HideoutSiege
             var item = loot.Item;
             yield return Move(me, item, mannequin);
             me.UpdateInteractionCast();
-            if (item.Owner != me.InventoryController) SiegeState.Notify(Loc.T("gear.noRoom"));
+            if (!Interop.Same(item.Owner, me.InventoryController)) SiegeState.Notify(Loc.T("gear.noRoom"));
         }
 
         private static IEnumerator Move(Player me, Item item, int mannequin)
         {
             var controller = me.InventoryController;
-            var move = ItemManipulator.QuickFindAppropriatePlace(item, controller, new[] { controller.Inventory.Equipment }, ItemManipulator.EMoveItemOrder.PickUp, true);
+            var move = ItemManipulator.QuickFindAppropriatePlace(item, controller, new[] { controller.Inventory.Equipment }.ToIl2CppList<CompoundItem>(), ItemManipulator.EMoveItemOrder.PickUp, true);
             if (move.Failed || !controller.CanExecute(move.Value)) yield break;
             controller.RunNetworkTransaction(move.Value, null);
             float giveUp = Time.time + 1f;
-            while (item.Owner != controller && Time.time < giveUp) yield return null;
-            if (mannequin != 0 && item.Owner == controller) SiegeMannequins.Undress(mannequin, item);
+            while (!Interop.Same(item.Owner, controller) && Time.time < giveUp) yield return null;
+            if (mannequin != 0 && Interop.Same(item.Owner, controller)) SiegeMannequins.Undress(mannequin, item);
         }
 
         // Your emptiest on the floor, and this one in its place.
@@ -210,7 +220,7 @@ namespace HideoutSiege
             while (!thrown && Time.time < giveUp) yield return null;
             yield return Move(me, item, 0);
             me.UpdateInteractionCast();
-            if (item.Owner != controller) SiegeState.Notify(Loc.T("gear.noRoom"));
+            if (!Interop.Same(item.Owner, controller)) SiegeState.Notify(Loc.T("gear.noRoom"));
         }
 
         internal static bool IsRackGear(LootItem loot) => loot != null && loot.ItemId != null && loot.ItemId.StartsWith(SiegeIds.GearPrefix);
@@ -278,7 +288,7 @@ namespace HideoutSiege
             var meds = gear.SelectMany(item => item.GetAllItems()).OfType<Meds>().OrderByDescending(m => bound.Contains(m)).ToList();
             foreach (var med in meds)
             {
-                var moved = ItemManipulator.QuickFindAppropriatePlace(med, controller, new[] { pockets }, ItemManipulator.EMoveItemOrder.PrioritizeTargetsOrder, true);
+                var moved = ItemManipulator.QuickFindAppropriatePlace(med, controller, new[] { pockets }.ToIl2CppList(), ItemManipulator.EMoveItemOrder.PrioritizeTargetsOrder, true);
                 if (moved.Failed) continue;
                 yield return Run(controller, moved);
             }
@@ -319,6 +329,16 @@ namespace HideoutSiege
             else Plugin.Log.LogInfo($"[siege] Couldn't chamber {weapon.ShortName}: {chambered.Error}");
         }
 
+        // How long the host's copy of you can be behind with what's in your hands, in co-op. All of it on the black screen.
+        private const float HostCatchesUp = 1.5f;
+
+        // Until nothing's going in or out of your hands.
+        private static IEnumerator HandsStill(InventoryController controller, float seconds)
+        {
+            float giveUp = Time.time + seconds;
+            while (Time.time < giveUp && controller.SelectEvents(null).Any(e => e is IItemInHandsEventArgs)) yield return null;
+        }
+
         private static IEnumerator Run(InventoryController controller, OperationResult operation)
         {
             bool done = false;
@@ -340,7 +360,7 @@ namespace HideoutSiege
             {
                 bound.TryGetValue(pair.Key, out Item now);
                 if (now != null && now != pair.Value) { binds.Remove(pair.Key); continue; }
-                if (pair.Value.Owner != controller || !controller.IsAtBindablePlace(pair.Value)) continue;
+                if (!Interop.Same(pair.Value.Owner, controller) || !controller.IsAtBindablePlace(pair.Value)) continue;
                 binds.Remove(pair.Key);
                 if (now == pair.Value) continue;
                 var result = BindResult.Run(controller, pair.Value, pair.Key, true);

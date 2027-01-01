@@ -294,7 +294,7 @@ public sealed class SiegeSentryItem(CustomItemService items, TemplateTable templ
             }
             // What's left in each box, numbered again from the bottom up with no gaps, as the game keeps a box's rounds.
             foreach (var (_, rounds) in inCase)
-                for (int i = 0; i < rounds.Count; i++) rounds[rounds.Count - 1 - i].Location = i;
+                for (int i = 0; i < rounds.Count; i++) rounds[rounds.Count - 1 - i].Location = new ItemLocationOrIndex(i);
             if (who != owner) logger.Info($"[siege] sentry: {taken - before} rounds from a sentry in {owner}'s siege taken out of {who}'s case.");
         }
         logger.Info($"Hideout Last Stand: {owner}'s automated sentries fired {taken} rounds: taken out of their cases.");

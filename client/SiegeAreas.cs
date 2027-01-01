@@ -7,6 +7,8 @@ using EFT.Hideout;
 using HarmonyLib;
 using UnityEngine;
 using Object = UnityEngine.Object;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
@@ -31,10 +33,11 @@ namespace HideoutSiege
         // ---- the templates ------------------------------------------------------------------------------------------
 
         // Before the hideout makes its areas from its templates: ours go in with them, for the ones the server has.
-        [HarmonyPatch(typeof(HideoutRepresentation), "method_14")]
-        internal static class TemplatesPatch
+        internal sealed class TemplatesPatch : ModulePatch
         {
-            [HarmonyPrefix]
+            protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(HideoutRepresentation), nameof(HideoutRepresentation.PrepareAreaData));
+
+            [PatchPrefix]
             private static void Prefix(HideoutRepresentation __instance)
             {
                 try
@@ -71,7 +74,7 @@ namespace HideoutSiege
             t.AreaIcon = Icon(type, security.AreaIcon) ?? security.AreaIcon;
             t.AreaBehaviour = new SecurityBehaviour();
             // Levels of its own: the server's requirements and times go into them, as for any area.
-            t.Stages = new Dictionary<int, Stage>();
+            t.Stages = new Il2CppSystem.Collections.Generic.Dictionary<int, Stage>();
             for (int level = 0; level < Math.Max(2, stages); level++) t.Stages[level] = new Stage();
             t.Init();
             return t;
@@ -182,10 +185,11 @@ namespace HideoutSiege
         // ---- the scene parts ----------------------------------------------------------------------------------------
 
         // Before the hideout's controller sets its areas up: each of ours that has data gets a scene part, in a room.
-        [HarmonyPatch(typeof(HideoutController), nameof(HideoutController.InitHideoutAreas))]
-        internal static class ScenePatch
+        internal sealed class ScenePatch : ModulePatch
         {
-            [HarmonyPrefix]
+            protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(HideoutController), nameof(HideoutController.InitHideoutAreas));
+
+            [PatchPrefix]
             private static void Prefix(HideoutController __instance, HideoutRepresentation hideout)
             {
                 try
@@ -259,7 +263,7 @@ namespace HideoutSiege
             {
                 string file = KeptFile();
                 if (file != null && System.IO.File.Exists(file))
-                    return Newtonsoft.Json.JsonConvert.DeserializeObject<Dictionary<string, string>>(System.IO.File.ReadAllText(file)) ?? new Dictionary<string, string>();
+                    return Json.Read<Dictionary<string, string>>(System.IO.File.ReadAllText(file)) ?? new Dictionary<string, string>();
             }
             catch (Exception e) { Plugin.Log.LogWarning("[areas] Couldn't read which rooms the areas had: " + e.Message); }
             return new Dictionary<string, string>();
@@ -273,7 +277,7 @@ namespace HideoutSiege
                 if (file == null) return;
                 var kept = Kept();
                 foreach (var pair in rooms) kept[((int)pair.Key).ToString()] = pair.Value.Id ?? pair.Value.Name;
-                System.IO.File.WriteAllText(file, Newtonsoft.Json.JsonConvert.SerializeObject(kept, Newtonsoft.Json.Formatting.Indented));
+                System.IO.File.WriteAllText(file, Json.Write(kept, true));
             }
             catch (Exception e) { Plugin.Log.LogWarning("[areas] Couldn't keep which rooms the areas have: " + e.Message); }
         }
@@ -446,7 +450,7 @@ namespace HideoutSiege
         /// hideout, ours are put in just before Hideout Extensions puts the areas you've moved where you put them, so ours
         /// go there too, and Hideout Interiors then puts their furniture on them.
         /// </summary>
-        internal static void PatchLater(Harmony harmony)
+        internal static void PatchLater()
         {
             if (copyPatched || Time.frameCount < 30) return;
             copyPatched = true;
@@ -455,7 +459,7 @@ namespace HideoutSiege
             if (target == null) return;
             try
             {
-                harmony.Patch(target, prefix: new HarmonyMethod(typeof(SiegeAreas), nameof(BeforeRaidMoves)));
+                new BeforeRaidMovesPatch(target).Enable();
                 Plugin.Log.LogInfo("[compat] Hideout Extensions: the siege's areas go into the siege's copy of the hideout, and move as you've moved them.");
             }
             catch (Exception e) { Plugin.Log.LogWarning("[compat] Couldn't hook Hideout Extensions' moved areas: " + e.Message); }
@@ -465,6 +469,14 @@ namespace HideoutSiege
         {
             try { PlaceInCopy(); }
             catch (Exception e) { Plugin.Log.LogWarning("[areas] Couldn't put the siege's areas in the siege's copy of the hideout: " + e); }
+        }
+
+        private sealed class BeforeRaidMovesPatch : TargetedPatch
+        {
+            internal BeforeRaidMovesPatch(MethodBase target) : base(target) { }
+
+            [PatchPrefix]
+            private static void Prefix() => BeforeRaidMoves();
         }
 
         /// <summary>
@@ -520,28 +532,41 @@ namespace HideoutSiege
         /// <summary>Areas of ours that wait for an empty room: locked, out of sight, off the overview, and their descriptions say why.</summary>
         internal static readonly HashSet<EAreaType> Roomless = new HashSet<EAreaType>();
 
-        // An area's level descriptions, for one with no room of its own: what it needs comes first. (The game can't do
-        // without a scene part for an area it's served, as only the part sets it up: so one with no room keeps the
-        // Library's spot rather than being left out.)
-        [HarmonyPatch(typeof(LocalizationExtensions), nameof(LocalizationExtensions.Localized), typeof(string), typeof(string))]
-        internal static class DescriptionPatch
+        // An area's level descriptions, for one with no room of its own: what it needs comes first; Surveillance's, what sieges
+        // have broken. (The game can't do without a scene part for an area it's served, as only the part sets it up: so one with
+        // no room keeps the Library's spot rather than being left out.) Put into the game's words themselves, as most places
+        // that show them have their own copy of the lookup.
+        private static readonly Dictionary<string, string> wordsWere = new Dictionary<string, string>();
+        private static string wordsSaid;
+        private static float nextWords;
+
+        private static void Describe()
         {
-            [HarmonyPostfix]
-            private static void Postfix(string id, ref string __result)
-            {
-                // Asked for every line of text the game shows: ordinal, not by the language's rules (several times slower).
-                if (id == null || !id.StartsWith("hideout_area_5", StringComparison.Ordinal) || !id.EndsWith("_description", StringComparison.Ordinal)) return;
-                // Surveillance's: what sieges have broken, repaired from its screen.
-                if (SiegeRepairs.Broken.Length > 0 && id.StartsWith("hideout_area_" + (int)Surveillance + "_stage_", StringComparison.Ordinal))
-                    __result = __result + "\n\n" + SiegeRepairs.Broken;
-                if (Roomless.Count == 0) return;
-                foreach (var type in Roomless)
-                    if (id.StartsWith("hideout_area_" + (int)type + "_stage_", StringComparison.Ordinal))
+            if (Time.unscaledTime < nextWords) return;
+            nextWords = Time.unscaledTime + .5f;
+            var manager = LocalizationManager.Instance;
+            string culture = manager?.Culture;
+            if (culture == null || manager._locales == null || !manager._locales.TryGetValue(culture, out var locale) || locale == null) return;
+            string said = culture + "|" + SiegeRepairs.Broken + "|" + string.Join(",", Roomless);
+            if (said == wordsSaid) return;
+            wordsSaid = said;
+            var types = new HashSet<int>(Roomless.Select(t => (int)t)) { (int)Surveillance };
+            foreach (var key in wordsWere.Keys.ToList())
+                if (key.StartsWith(culture + "|", StringComparison.Ordinal)) types.Add(int.Parse(key.Split('_')[2]));
+            foreach (int type in types)
+                for (int stage = 0; stage <= 10; stage++)
+                {
+                    string id = "hideout_area_" + type + "_stage_" + stage + "_description", key = culture + "|" + id;
+                    if (!wordsWere.TryGetValue(key, out string was))
                     {
-                        __result = Loc.T(SiegeRooms.Api() == null ? "areas.noRoomExtensions" : "areas.noRoom") + "\n\n" + __result;
-                        return;
+                        if (!locale.ContainsKey(id)) continue;
+                        wordsWere[key] = was = locale[id];
                     }
-            }
+                    string now = was;
+                    if (type == (int)Surveillance && SiegeRepairs.Broken.Length > 0) now = now + "\n\n" + SiegeRepairs.Broken;
+                    if (Roomless.Contains((EAreaType)type)) now = Loc.T(SiegeRooms.Api() == null ? "areas.noRoomExtensions" : "areas.noRoom") + "\n\n" + now;
+                    locale[id] = now;
+                }
         }
 
         // Works out what to say about areas with no room of their own, to say once you're in the hideout.
@@ -562,9 +587,11 @@ namespace HideoutSiege
         internal static void Update()
         {
             LiveTick();
+            try { Describe(); }
+            catch (Exception e) { nextWords = Time.unscaledTime + 30f; Plugin.Log.LogWarning("[areas] The areas' descriptions: " + e.Message); }
             if (pending == null) return;
             var world = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null;
-            if (!(world is HideoutGameWorld) || world.MainPlayer == null) return;
+            if (!Interop.IsHideout(world) || world.MainPlayer == null) return;
             string text = pending;
             pending = null;
             if (!told.Add(text)) return;
@@ -637,10 +664,11 @@ namespace HideoutSiege
         internal static bool Locked(EAreaType type) => Roomless.Contains(type);
 
         // However the game works its status out, a locked one shows locked.
-        [HarmonyPatch(typeof(AreaData), nameof(AreaData.DecideStatus))]
-        internal static class LockedStatusPatch
+        internal sealed class LockedStatusPatch : ModulePatch
         {
-            [HarmonyPostfix]
+            protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(AreaData), nameof(AreaData.DecideStatus));
+
+            [PatchPostfix]
             private static void Postfix(AreaData __instance)
             {
                 if (__instance?.Template == null || !Locked(__instance.Template.Type)) return;
@@ -650,20 +678,18 @@ namespace HideoutSiege
 
         // Nor is its icon on the overview: the game shows one as soon as the next level's other areas are built (Surveillance's
         // at Security 1), and pins it to the edge of the screen when it's out of sight.
-        [HarmonyPatch(typeof(AreaWorldPanel), nameof(AreaWorldPanel.SetInfo))]
-        internal static class LockedIconPatch
+        internal sealed class LockedIconPatch : ModulePatch
         {
-            private static readonly AccessTools.FieldRef<AreaWorldPanel, bool> active = AccessTools.FieldRefAccess<AreaWorldPanel, bool>("_isActive");
-            private static readonly AccessTools.FieldRef<AreaWorldPanel, float> alpha = AccessTools.FieldRefAccess<AreaWorldPanel, float>("_targetIconAlpha");
-            private static readonly AccessTools.FieldRef<AreaWorldPanel, float> shown = AccessTools.FieldRefAccess<AreaWorldPanel, float>("_currentIconAlpha");
+            protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(AreaWorldPanel), nameof(AreaWorldPanel.SetInfo));
 
-            [HarmonyPostfix]
+
+            [PatchPostfix]
             private static void Postfix(AreaWorldPanel __instance)
             {
                 if (__instance?.Data?.Template == null || !Locked(__instance.Data.Template.Type)) return;
-                active(__instance) = false;
-                alpha(__instance) = 0f;
-                shown(__instance) = 0f;
+                __instance._isActive = false;
+                __instance._targetIconAlpha = 0f;
+                __instance._currentIconAlpha = 0f;
                 if (__instance._panelCanvasGroup == null) return;
                 __instance._panelCanvasGroup.interactable = false;
                 __instance._panelCanvasGroup.blocksRaycasts = false;
@@ -672,20 +698,44 @@ namespace HideoutSiege
         }
 
         // Nor can it be built or upgraded: it says why instead.
-        [HarmonyPatch(typeof(AreaData), nameof(AreaData.UpgradeAction))]
-        internal static class LockedUpgradePatch
+        internal sealed class LockedUpgradePatch : ModulePatch
         {
-            [HarmonyPrefix]
+            // For calls of our own: the button has its own copy (below).
+#pragma warning disable SPT0001
+            protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(AreaData), nameof(AreaData.UpgradeAction));
+#pragma warning restore SPT0001
+
+            [PatchPrefix]
             [HarmonyPriority(Priority.First)]
-            private static bool Prefix(AreaData __instance, ref System.Threading.Tasks.Task __result)
+            private static bool Prefix(AreaData __instance, ref Il2CppSystem.Threading.Tasks.Task __result)
             {
-                if (__instance?.Template == null || !Locked(__instance.Template.Type)) return true;
-                __result = System.Threading.Tasks.Task.CompletedTask;
-                try { EFT.Communications.NotificationManager.DisplayWarningNotification(Loc.T(SiegeRooms.Api() == null ? "areas.needExtensions" : "areas.needRoom", Name(__instance.Template.Type))); }
-                catch (Exception) { }
-                Plugin.Log.LogInfo($"[areas] {(int)__instance.Template.Type} is locked until it has a room: not built.");
+                if (!Refused(__instance)) return true;
+                __result = Il2CppSystem.Threading.Tasks.Task.CompletedTask;
                 return false;
             }
+
+            internal static bool Refused(AreaData area)
+            {
+                if (area?.Template == null || !Locked(area.Template.Type)) return false;
+                try { EFT.Communications.NotificationManager.DisplayWarningNotification(Loc.T(SiegeRooms.Api() == null ? "areas.needExtensions" : "areas.needRoom", Name(area.Template.Type))); }
+                catch (Exception) { }
+                Plugin.Log.LogInfo($"[areas] {(int)area.Template.Type} is locked until it has a room: not built.");
+                return true;
+            }
         }
+
+        // The hideout screen's build button has its own copy of UpgradeAction.
+        internal sealed class LockedUpgradeButtonPatch : ModulePatch
+        {
+            protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(HideoutScreenOverlay), nameof(HideoutScreenOverlay.ActionButtonClickedHandler));
+
+            [PatchPrefix]
+            [HarmonyPriority(Priority.First)]
+            private static bool Prefix(AreaData areaData) => !Upgrades(areaData) || !LockedUpgradePatch.Refused(areaData);
+        }
+
+        /// <summary>The build button pressed on a station that's ready for it: it upgrades.</summary>
+        internal static bool Upgrades(AreaData area) => area != null && area.Status is EAreaStatus.ReadyToConstruct or EAreaStatus.ReadyToInstallConstruct
+            or EAreaStatus.ReadyToUpgrade or EAreaStatus.ReadyToInstallUpgrade;
 }
 }

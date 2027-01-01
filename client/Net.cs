@@ -1,7 +1,7 @@
 using System;
 using System.IO;
 using System.Reflection;
-using BepInEx.Bootstrap;
+using BepInEx.Unity.IL2CPP;
 
 namespace HideoutSiege
 {
@@ -33,12 +33,12 @@ namespace HideoutSiege
         internal static bool IsHost => link != null && link.Online && link.IsHost;
         internal static int PeerCount => link?.PeerCount ?? 0;
         /// <summary>Fika's installed: other people can be on this server (whether or not anyone is right now).</summary>
-        internal static bool FikaInstalled => Chainloader.PluginInfos.ContainsKey(FikaId);
+        internal static bool FikaInstalled => IL2CPPChainloader.Instance.Plugins.ContainsKey(FikaId);
         internal static bool HadPeers => link?.HadPeers ?? false;
 
         internal static void Load()
         {
-            if (!Chainloader.PluginInfos.ContainsKey(FikaId)) return;
+            if (!IL2CPPChainloader.Instance.Plugins.ContainsKey(FikaId)) return;
             try
             {
                 string path = Path.Combine(Plugin.Folder, LinkFile);
@@ -108,8 +108,14 @@ namespace HideoutSiege
 
         private static System.Collections.IEnumerator LeaveAt(EFT.ExitStatus status)
         {
-            while (UnityEngine.Time.time < SiegeState.CountdownUntil - 3f) yield return null;
-            SiegeExit.Leave(status);
+            // Not if you've left some other way meanwhile: then it's for a raid that's gone.
+            int raid = SiegeExit.Raid;
+            while (UnityEngine.Time.time < SiegeState.CountdownUntil - 3f)
+            {
+                if (SiegeExit.Raid != raid) yield break;
+                yield return null;
+            }
+            if (SiegeExit.Raid == raid) SiegeExit.Leave(status);
         }
 
         internal static async void ReceivedLayout(int[] types, int[] levels, int[] surfaceTypes, string[] surfaceIds, string[] copyNames, string[] copySnapshots, string ownerId = null)

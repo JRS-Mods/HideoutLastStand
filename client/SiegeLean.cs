@@ -305,7 +305,7 @@ namespace HideoutSiege
                 group = new CullingGroup { targetCamera = camera };
                 group.SetDistanceReferencePoint(camera.transform);
                 group.SetBoundingDistances(new[] { within * .6f, within });
-                group.onStateChanged = Changed;
+                group.onStateChanged = (System.Action<CullingGroupEvent>)Changed;
                 RebuildGroup();
             }
             HiddenMoved();
@@ -551,6 +551,8 @@ namespace HideoutSiege
         /// </summary>
         internal sealed class SeeAll : MonoBehaviour
         {
+            public SeeAll(System.IntPtr pointer) : base(pointer) { }
+
             private void OnPreCull() => ShowHidden(true);
             private void OnPostRender() => ShowHidden(false);
         }

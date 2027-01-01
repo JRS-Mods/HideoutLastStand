@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $model = Join-Path $root 'assets\d-breach explosive prop 3d model.glb'
 $out = Join-Path $root 'assets\models'
-$work = Join-Path $root 'dist\charge_work'
+$work = Join-Path $root 'obj\charge_work'
 New-Item -ItemType Directory -Force $out, $work | Out-Null
 
 $arguments = @('-b', '--factory-startup', '--python', (Join-Path $PSScriptRoot 'optimise.py'), '--', $model, $out, $work)

@@ -46,7 +46,7 @@ namespace HideoutSiege
                     .Where(l => l.Item is Weapon && (SiegeGear.IsRackGear(l) || SiegeGear.LaidOut.Contains(l.Item)))
                     .FirstOrDefault(l => SiegeAsk.OwnerOf(l) is var whose && (whose == null || whose == me.ProfileId));
                 if (loot == null) return;
-                var owner = (Singleton<AbstractGame>.Instance as BaseLocalGame<EftGamePlayerOwner>)?.PlayerOwner;
+                var owner = Singleton<AbstractGame>.Instance?.TryCast<BaseLocalGame<EftGamePlayerOwner>>()?.PlayerOwner;
                 double looked = 0d;
                 if (owner != null)
                 {

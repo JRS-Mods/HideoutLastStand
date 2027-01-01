@@ -702,7 +702,8 @@ namespace HideoutSiege
                 SiegeUi.Text(new Rect(big.x + 18f * u, big.y + 8f * u, big.width, 22f * u), Loc.Upper(Loc.T("tablet.underAttack")), leftBold, 13f * u, Warn);
                 string wave = SiegeState.TotalWaves > 0 ? Loc.T("report.of", SiegeState.Wave, SiegeState.TotalWaves) : SiegeState.Wave.ToString();
                 SiegeUi.Text(new Rect(big.x + 18f * u, big.y + 32f * u, big.width, 44f * u), Loc.T("tablet.wave") + "  " + wave, leftBold, 30f * u, Ink);
-                SiegeUi.Text(new Rect(big.x, big.y + 32f * u, big.width - 18f * u, 44f * u), SiegeState.Remaining + "  " + Loc.T("hud.hostiles"), right, 18f * u, SiegeState.Remaining > 0 ? Warn : Good);
+                if (Plugin.HostilesLeft.Value)
+                    SiegeUi.Text(new Rect(big.x, big.y + 32f * u, big.width - 18f * u, 44f * u), SiegeState.Remaining + "  " + Loc.T("hud.hostiles"), right, 18f * u, SiegeState.Remaining > 0 ? Warn : Good);
                 rowY += big.height + 14f * u;
                 Header(w, u, Loc.T("tablet.tab.hideout"));
                 Row(w, u, Loc.T("tablet.killed"), SiegeState.Kills.ToString());
@@ -771,7 +772,7 @@ namespace HideoutSiege
             status.ShuttersDown = down;
             System.Threading.Tasks.Task.Run(() =>
             {
-                try { SPT.Common.Http.RequestHandler.PostJson(SiegeIds.RouteShutters, "{\"Down\":" + (down ? "true" : "false") + "}"); }
+                try { SPTushonka.Common.Http.RequestHandler.PostJson(SiegeIds.RouteShutters, "{\"Down\":" + (down ? "true" : "false") + "}"); }
                 catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't set the shutters from the tablet: " + e.Message); }
             });
             Plugin.Log.LogInfo($"[siege] From the tablet: shutters {(down ? "down" : "up")} if they come while you're out.");

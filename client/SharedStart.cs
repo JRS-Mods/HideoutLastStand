@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Newtonsoft.Json;
-using SPT.Common.Http;
+using System.Text.Json.Serialization;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace HideoutSiege
@@ -46,7 +46,7 @@ namespace HideoutSiege
             try
             {
                 string body = RequestHandler.PostJson(SiegeIds.RouteSharedStart, "{}");
-                return string.IsNullOrEmpty(body) ? null : JsonConvert.DeserializeObject<SharedStartChoices>(body);
+                return string.IsNullOrEmpty(body) ? null : Json.Read<SharedStartChoices>(body);
             }
             catch (Exception e)
             {

@@ -6,7 +6,7 @@ using System.Linq;
 using Comfort.Common;
 using EFT;
 using EFT.Hideout;
-using Newtonsoft.Json;
+using System.Text.Json.Serialization;
 using UnityEngine;
 using UnityEngine.AI;
 using Object = UnityEngine.Object;
@@ -71,7 +71,7 @@ namespace HideoutSiege
             {
                 string picture = Path.Combine(Folder, "plan.png"), about = Path.Combine(Folder, "plan.json");
                 if (!File.Exists(picture) || !File.Exists(about)) return;
-                kept = JsonConvert.DeserializeObject<Kept>(File.ReadAllText(about));
+                kept = Json.Read<Kept>(File.ReadAllText(about));
                 plan = new Texture2D(2, 2, TextureFormat.RGBA32, false) { name = "Hideout Siege plan", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
                 if (kept == null || !ImageConversion.LoadImage(plan, File.ReadAllBytes(picture))) { Object.Destroy(plan); plan = null; kept = null; }
             }
@@ -91,7 +91,7 @@ namespace HideoutSiege
 
         private static void Make()
         {
-            var floor = NavMesh.CalculateTriangulation();
+            var floor = SiegeMap.WalkedTriangles();
             if (floor.vertices == null || floor.vertices.Length < 3) return;
             float minX = floor.vertices.Min(v => v.x) - 1.5f, maxX = floor.vertices.Max(v => v.x) + 1.5f, minZ = floor.vertices.Min(v => v.z) - 1.5f, maxZ = floor.vertices.Max(v => v.z) + 1.5f;
             float scale = Mathf.Min(MostPixelsAMetre, Size / Mathf.Max(maxX - minX, maxZ - minZ));
@@ -148,7 +148,7 @@ namespace HideoutSiege
             {
                 Directory.CreateDirectory(Folder);
                 File.WriteAllBytes(Path.Combine(Folder, "plan.png"), ImageConversion.EncodeToPNG(plan));
-                File.WriteAllText(Path.Combine(Folder, "plan.json"), JsonConvert.SerializeObject(kept));
+                File.WriteAllText(Path.Combine(Folder, "plan.json"), Json.Write(kept));
             }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't keep the floor plan: " + e.Message); }
         }

@@ -3,9 +3,12 @@ using System.Collections.Generic;
 using System.Linq;
 using EFT;
 using HarmonyLib;
-using Newtonsoft.Json;
-using SPT.Common.Http;
+using System.Text.Json.Serialization;
+using SPTushonka.Common.Http;
 using UnityEngine;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
+using Il2CppInterop.Runtime;
 
 namespace HideoutSiege
 {
@@ -65,7 +68,7 @@ namespace HideoutSiege
             string rub = SiegeUi.Font == null || SiegeUi.Font.HasCharacter('\u20bd') ? "\u20bd" : "RUB";
             var taken = defeat.Taken ?? new List<SiegeTakenItem>();
             var stash = taken.Select(t => (t.Name ?? "?", $"{t.Worth:N0} {rub}")).ToList();
-            if (stash.Count == 0) stash.Add((Loc.T("defeat.nothingWorth"), "-"));
+            if (stash.Count == 0) stash.Add((Loc.T(defeat.StashSafe ? "defeat.stashSafe" : "defeat.nothingWorth"), "-"));
             if (taken.Count > 1) stash.Add((Loc.T("defeat.allTold"), $"{taken.Sum(t => t.Worth):N0} {rub}"));
             if (defeat.Undefended)
                 return new List<(string, List<(string, string)>)>
@@ -82,12 +85,18 @@ namespace HideoutSiege
                     (Loc.T("defeat.healthLeft"), Percent(defeat.Health)), (Loc.T("defeat.energyLeft"), Percent(defeat.Energy)),
                     (Loc.T("defeat.hydrationLeft"), Percent(defeat.Hydration)), (Loc.T("defeat.beforeNext"), Loc.T("defeat.healUp")),
                 }),
-                (Loc.T("defeat.defences"), new List<(string, string)>
-                {
-                    (Loc.T("defeat.security"), Loc.T("report.of", defeat.Security, 3)), (Loc.T("defeat.most"), $"{defeat.Most}"),
-                    (Loc.T("defeat.medstation"), Loc.T("report.of", defeat.Medstation, 3)), (Loc.T("defeat.healthKept"), Percent(.12 + .08 * defeat.Medstation)),
-                }),
+                (Loc.T("defeat.defences"), Defences(defeat)),
             };
+        }
+
+        // Security and what it kept them to (nothing to keep them to, where the server has them take nothing), and the Medstation.
+        private static List<(string Label, string Value)> Defences(SiegeDefeatShown defeat)
+        {
+            var rows = new List<(string, string)> { (Loc.T("defeat.security"), Loc.T("report.of", defeat.Security, 3)) };
+            if (!defeat.StashSafe) rows.Add((Loc.T("defeat.most"), $"{defeat.Most}"));
+            rows.Add((Loc.T("defeat.medstation"), Loc.T("report.of", defeat.Medstation, 3)));
+            rows.Add((Loc.T("defeat.healthKept"), Percent(.12 + .08 * defeat.Medstation)));
+            return rows;
         }
 
         // A hideout nobody defended: what Security kept safe, and that nobody was hurt.
@@ -106,20 +115,10 @@ namespace HideoutSiege
         private static List<(string Label, string Value)> Wrecked(SiegeDefeatShown defeat)
         {
             var rows = (defeat.Wrecked ?? new List<SiegeWreckedPart>()).Select(w => (w.Name ?? "?", $"{w.Was} → {w.Now}")).ToList();
-            if (rows.Count == 0) rows.Add((Loc.T("defeat.nothingWrecked"), "-"));
+            if (rows.Count == 0) rows.Add((Loc.T(defeat.LevelsSafe ? "defeat.levelsSafe" : "defeat.nothingWrecked"), "-"));
             else rows.Add((Loc.T("defeat.putRight"), Loc.T("defeat.rebuild")));
             return rows;
         }
-
-        private static readonly System.Reflection.FieldInfo NextField = AccessTools.Field(typeof(EFT.UI.SessionEnd.SessionResultStatistics), "_nextButton"),
-            BackField = AccessTools.Field(typeof(EFT.UI.SessionEnd.SessionResultStatistics), "_backButton"),
-            SpawnField = AccessTools.Field(typeof(EFT.UI.SessionEnd.SessionResultStatistics), "_statsSpawn"),
-            LocationField = AccessTools.Field(typeof(EFT.UI.SessionEnd.SessionResultStatistics), "_locationName"),
-            GroupTemplate = AccessTools.Field(typeof(EFT.UI.StatisticsSpawn), "_statGroupViewTemplate"),
-            CaptionField = AccessTools.Field(typeof(EFT.UI.StatGroupView), "_caption"),
-            IconField = AccessTools.Field(typeof(EFT.UI.StatGroupView), "_icon"),
-            Container = AccessTools.Field(typeof(EFT.UI.StatisticsSpawn), "_statsContainer"),
-            Columns = AccessTools.Field(typeof(EFT.UI.StatisticsSpawn), "_horizontalGroup");
 
         /// <summary>
         /// The game's raid statistics screen, copied with its workings taken out: its title, its sections and rows (made from
@@ -133,33 +132,33 @@ namespace HideoutSiege
             var icons = new List<(string Caption, Sprite Icon)>();
             foreach (var shown in original.GetComponentsInChildren<EFT.UI.StatGroupView>(true))
             {
-                var caption = CaptionField.GetValue(shown) as TMPro.TMP_Text;
-                var image = IconField.GetValue(shown) as UnityEngine.UI.Image;
+                var caption = shown._caption;
+                var image = shown._icon;
                 if (caption != null && image != null && image.sprite != null) icons.Add((caption.text ?? "", image.sprite));
             }
             Sprite IconFor(params string[] words) => icons.FirstOrDefault(i => words.Any(w => i.Caption.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0)).Icon;
             var parent = original.transform.parent;
             // Copied asleep, so the screen's own code never runs on it.
-            var holder = new GameObject("Hideout Siege defeat screen holder", typeof(RectTransform));
+            var holder = new GameObject("Hideout Siege defeat screen holder", new[] { Il2CppType.Of<RectTransform>() });
             holder.SetActive(false);
             holder.transform.SetParent(parent, false);
             copy = UnityEngine.Object.Instantiate(original.gameObject, holder.transform);
             copy.name = "Hideout Siege defeat screen";
             var screen = copy.GetComponent<EFT.UI.SessionEnd.SessionResultStatistics>();
-            var nextButton = NextField.GetValue(screen) as EFT.UI.DefaultUIButton;
-            var backButton = BackField.GetValue(screen) as EFT.UI.DefaultUIButton;
-            var spawn = SpawnField.GetValue(screen) as EFT.UI.StatisticsSpawn;
-            var location = LocationField.GetValue(screen) as TMPro.TMP_Text;
-            var template = spawn == null ? null : GroupTemplate.GetValue(spawn) as EFT.UI.StatGroupView;
-            var container = spawn == null ? null : Container.GetValue(spawn) as Transform;
-            var columns = spawn == null ? null : Columns.GetValue(spawn) as UnityEngine.UI.HorizontalLayoutGroup;
+            var nextButton = screen._nextButton;
+            var backButton = screen._backButton;
+            var spawn = screen._statsSpawn;
+            TMPro.TMP_Text location = screen._locationName;
+            var template = spawn == null ? null : spawn._statGroupViewTemplate;
+            var container = spawn == null ? null : spawn._statsContainer;
+            var columns = spawn == null ? null : spawn._horizontalGroup;
             UnityEngine.Object.DestroyImmediate(screen);
             if (spawn != null) UnityEngine.Object.DestroyImmediate(spawn);
             if (nextButton == null || template == null || container == null) throw new Exception("the statistics screen isn't laid out as expected");
 
             // The raid's own statistics, copied along with it, out; the templates stay.
-            foreach (Transform child in container.Cast<Transform>().ToList())
-                if (child != template.transform && (columns == null || child != columns.transform)) UnityEngine.Object.DestroyImmediate(child.gameObject);
+            for (int i = container.childCount - 1; i >= 0; i--)
+                if (container.GetChild(i) is var child && child != template.transform && (columns == null || child != columns.transform)) UnityEngine.Object.DestroyImmediate(child.gameObject);
 
             // The heading: the largest words outside the rows and buttons are the title, the next the line under it.
             bool InRowsOrButtons(Transform t) => t.IsChildOf(container) || t.IsChildOf(nextButton.transform) || (backButton != null && t.IsChildOf(backButton.transform));
@@ -192,9 +191,9 @@ namespace HideoutSiege
                 foreach (var (label, value) in rows)
                     group.StatItems.Add(new ProfileStats.StatInfo { Caption = label, Value = value, Type = ProfileStats.EStatType.Text });
                 view.Show(group);
-                if (CaptionField.GetValue(view) is TMPro.TMP_Text heading) heading.text = caption;
+                if (view._caption != null) view._caption.text = caption;
                 // No icon to give it: none, rather than a white square.
-                if (icon == null && IconField.GetValue(view) is UnityEngine.UI.Image blank) blank.enabled = false;
+                if (icon == null && view._icon != null) view._icon.enabled = false;
                 placed++;
             }
 
@@ -254,7 +253,7 @@ namespace HideoutSiege
             // The hideout is a game too, running the whole time it's loaded (the menu included): only a raid's world counts.
             var game = Comfort.Common.Singleton<AbstractGame>.Instance;
             var world = Comfort.Common.Singleton<GameWorld>.Instantiated ? Comfort.Common.Singleton<GameWorld>.Instance : null;
-            if (game != null && world != null && !(world is HideoutGameWorld)
+            if (game != null && world != null && !Interop.IsHideout(world)
                 && (game.Status == GameStatus.Starting || game.Status == GameStatus.Started || game.Status == GameStatus.Running))
             {
                 Plugin.Log.LogInfo($"[siege] A raid's begun under the {(showing.Report ? "after-action report" : "defeat screen")}: closed.");
@@ -363,7 +362,7 @@ namespace HideoutSiege
                 var taken = showing.Taken ?? new List<SiegeTakenItem>();
                 var lost = new Color(1f, .5f, .4f, 1f);
                 Header(Loc.T("defeat.taken"));
-                if (taken.Count == 0) Row(Loc.T("defeat.nothingWorth"), "-");
+                if (taken.Count == 0) Row(Loc.T(showing.StashSafe ? "defeat.stashSafe" : "defeat.nothingWorth"), "-");
                 foreach (var item in taken) Row(item.Name ?? "?", $"{item.Worth:N0} {rub}", lost);
                 if (taken.Count > 1) Row(Loc.T("defeat.allTold"), $"{taken.Sum(t => t.Worth):N0} {rub}", lost);
                 y += 16f * unit;
@@ -389,10 +388,7 @@ namespace HideoutSiege
                 y += 16f * unit;
 
                 Header(Loc.T("defeat.defences"));
-                Row(Loc.T("defeat.security"), Loc.T("report.of", showing.Security, 3));
-                Row(Loc.T("defeat.most"), $"{showing.Most}");
-                Row(Loc.T("defeat.medstation"), Loc.T("report.of", showing.Medstation, 3));
-                Row(Loc.T("defeat.healthKept"), Percent(.12 + .08 * showing.Medstation));
+                foreach (var (label, value) in Defences(showing)) Row(label, value);
                 y += 18f * unit;
                 string advice = showing.Security < 3 || showing.Medstation < 3
                     ? Loc.T("defeat.advice")
@@ -424,12 +420,13 @@ namespace HideoutSiege
     }
 
     // The experience screen's NEXT goes to the one to heal up: after a lost siege, what they took comes in between.
-    [HarmonyPatch(typeof(SessionResultShowOperation), nameof(SessionResultShowOperation.ShowHealthTreatmentScreen))]
-    internal static class DefeatBeforeTreatmentPatch
+    internal sealed class DefeatBeforeTreatmentPatch : ModulePatch
     {
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(SessionResultShowOperation), nameof(SessionResultShowOperation.ShowHealthTreatmentScreen));
+
         private static bool passing;
 
-        [HarmonyPrefix]
+        [PatchPrefix]
         private static bool Prefix(SessionResultShowOperation __instance)
         {
             if (passing) return true;
@@ -438,7 +435,7 @@ namespace HideoutSiege
             try
             {
                 string json = RequestHandler.PostJson(SiegeIds.RouteState, SiegeBackend.Hello);
-                defeat = string.IsNullOrEmpty(json) ? null : JsonConvert.DeserializeObject<SiegeStatus>(json)?.Defeat;
+                defeat = SiegeBackend.ReadStatus(json)?.Defeat;
             }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't ask whether a siege was lost: " + e.Message); }
             // After a siege, how it went: with a defeat, on its screen; otherwise a screen of its own.

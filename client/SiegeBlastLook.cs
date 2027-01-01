@@ -5,9 +5,10 @@ using Object = UnityEngine.Object;
 namespace HideoutSiege
 {
     /// <summary>
-    /// What a breaching charge throws out besides the game's own grenade burst: a jet of dust the way the blast goes, bits
-    /// of the door or wall that bounce across the floor, sparks, and smoke that hangs in the doorway for a while after.
-    /// All made here, so it's the same on every machine and needs nothing loaded. Nothing in it can be walked into.
+    /// What a breaching charge throws out besides the game's own grenade burst: a jet of dust the way the blast goes, sparks,
+    /// and smoke that hangs in the doorway for a while after. All made here, so it's the same on every machine and needs
+    /// nothing loaded. This game's build has no particle shape, collision, size or colour over lifetime, so the systems
+    /// keep to their defaults (a cone out the way the blast goes) and there are no bits bouncing across the floor.
     /// </summary>
     internal static class SiegeBlastLook
     {
@@ -18,9 +19,8 @@ namespace HideoutSiege
         private static readonly Mesh[] rocks = new Mesh[4];
 
         /// <param name="toward">The way the blast goes: through the door or wall, away from the charge.</param>
-        /// <param name="wall">A wall coming down rather than a door: more of everything, across the width of the hole.</param>
-        /// <param name="chunks">What the bits are made of, where that's known.</param>
-        internal static void Burst(Vector3 at, Vector3 toward, bool wall, Material chunks = null)
+        /// <param name="wall">A wall coming down rather than a door: more of everything.</param>
+        internal static void Burst(Vector3 at, Vector3 toward, bool wall)
         {
             try
             {
@@ -31,7 +31,6 @@ namespace HideoutSiege
                 Dust(root, wall);
                 Smoke(root, wall);
                 Sparks(root, wall);
-                Chunks(root, wall, chunks);
                 foreach (var system in root.GetComponentsInChildren<ParticleSystem>()) system.Play();
                 Object.Destroy(root, GoneAfter);
             }
@@ -49,13 +48,7 @@ namespace HideoutSiege
             main.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
             main.startColor = new ParticleSystem.MinMaxGradient(new Color(.3f, .28f, .25f), new Color(.2f, .19f, .18f));
             main.gravityModifier = -.01f;
-            var shape = system.shape;
-            shape.shapeType = ParticleSystemShapeType.Cone;
-            shape.angle = 30f;
-            shape.radius = wall ? .7f : .3f;
             Slowing(system, .5f, .1f);
-            Growing(system, .5f, 1.7f);
-            Fading(system, .6f, .08f);
             Turning(system, .4f);
             Burst(system, wall ? 80 : 45);
         }
@@ -71,12 +64,7 @@ namespace HideoutSiege
             main.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
             main.startColor = new ParticleSystem.MinMaxGradient(new Color(.16f, .16f, .16f), new Color(.26f, .24f, .22f));
             main.gravityModifier = -.015f;
-            var shape = system.shape;
-            shape.shapeType = ParticleSystemShapeType.Sphere;
-            shape.radius = wall ? .9f : .6f;
             Slowing(system, .15f, .05f);
-            Growing(system, .7f, 1.5f);
-            Fading(system, .3f, .2f);
             Turning(system, .2f);
             Burst(system, wall ? 24 : 14);
         }
@@ -93,52 +81,7 @@ namespace HideoutSiege
             main.startSize = new ParticleSystem.MinMaxCurve(.03f, .07f);
             main.startColor = new ParticleSystem.MinMaxGradient(new Color(1f, .75f, .35f), new Color(1f, .45f, .15f));
             main.gravityModifier = 1f;
-            var shape = system.shape;
-            shape.shapeType = ParticleSystemShapeType.Cone;
-            shape.angle = 55f;
-            shape.radius = .15f;
-            Fading(system, 1f, .02f);
             Burst(system, wall ? 60 : 40);
-        }
-
-        // Bits of what was blown, which land and bounce. They touch the floor and walls and nothing else: nobody trips on them.
-        private static void Chunks(GameObject root, bool wall, Material made)
-        {
-            var system = New(root, "debris", made != null ? made : ChunkLook(), out var renderer);
-            renderer.renderMode = ParticleSystemRenderMode.Mesh;
-            renderer.SetMeshes(new[] { Rock(0), Rock(1), Rock(2), Rock(3) });
-            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
-            var main = system.main;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(7f, 12f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(3f, wall ? 11f : 8f);
-            main.startSize = new ParticleSystem.MinMaxCurve(.04f, wall ? .26f : .15f);
-            main.startRotation3D = true;
-            main.startRotationX = main.startRotationY = main.startRotationZ = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
-            main.startColor = Color.white;
-            main.gravityModifier = 1f;
-            var shape = system.shape;
-            shape.shapeType = ParticleSystemShapeType.Cone;
-            shape.angle = 38f;
-            shape.radius = wall ? .7f : .3f;
-            var collision = system.collision;
-            collision.enabled = true;
-            collision.type = ParticleSystemCollisionType.World;
-            collision.mode = ParticleSystemCollisionMode.Collision3D;
-            collision.quality = ParticleSystemCollisionQuality.Medium;
-            collision.collidesWith = LayerMask.GetMask("HighPolyCollider", "LowPolyCollider", "Terrain");
-            collision.bounce = .25f;
-            collision.dampen = .45f;
-            collision.lifetimeLoss = 0f;
-            collision.radiusScale = .6f;
-            var spin = system.rotationOverLifetime;
-            spin.enabled = true;
-            spin.separateAxes = true;
-            spin.x = spin.y = spin.z = new ParticleSystem.MinMaxCurve(-4f, 4f);
-            // Gone by shrinking at the very end, as there's no fading something solid.
-            var size = system.sizeOverLifetime;
-            size.enabled = true;
-            size.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(new Keyframe(0f, 1f), new Keyframe(.92f, 1f), new Keyframe(1f, 0f)));
-            Burst(system, wall ? 34 : 16);
         }
 
         private static ParticleSystem New(GameObject root, string name, Material look, out ParticleSystemRenderer renderer)
@@ -166,7 +109,8 @@ namespace HideoutSiege
         private static void Burst(ParticleSystem system, int count)
         {
             var emission = system.emission;
-            emission.SetBursts(new[] { new ParticleSystem.Burst(0f, (short)count) });
+            emission.burstCount = 1;
+            emission.SetBurst(0, new ParticleSystem.Burst(0f, (short)count));
         }
 
         private static void Slowing(ParticleSystem system, float to, float by)
@@ -175,24 +119,6 @@ namespace HideoutSiege
             limit.enabled = true;
             limit.limit = to;
             limit.dampen = by;
-        }
-
-        private static void Growing(ParticleSystem system, float from, float to)
-        {
-            var size = system.sizeOverLifetime;
-            size.enabled = true;
-            size.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(new Keyframe(0f, from), new Keyframe(.3f, Mathf.Lerp(from, to, .7f)), new Keyframe(1f, to)));
-        }
-
-        // In quickly, then away slowly.
-        private static void Fading(ParticleSystem system, float most, float inBy)
-        {
-            var colour = system.colorOverLifetime;
-            colour.enabled = true;
-            var fade = new Gradient();
-            fade.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
-                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(most, inBy), new GradientAlphaKey(most * .6f, .5f), new GradientAlphaKey(0f, 1f) });
-            colour.color = fade;
         }
 
         private static void Turning(ParticleSystem system, float by)

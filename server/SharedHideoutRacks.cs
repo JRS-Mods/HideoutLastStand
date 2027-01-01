@@ -139,12 +139,12 @@ public sealed partial class SharedHideout
                     {
                         Mix(item.Id.ToString()); Mix(item.ParentId); Mix(item.SlotId);
                         // Where it is in its grid and which way round, without writing it out as JSON.
-                        switch (item.Location)
+                        switch (item.Location?.Value)
                         {
                             case null: Number(-1); break;
                             case ItemLocation at: Number(at.X ?? -1); Number(at.Y ?? -1); Number((long)at.R); break;
                             case int index: Number(index); break;
-                            default: Mix(item.Location.ToString()); break;
+                            default: Mix(item.Location?.Value?.ToString()); break;
                         }
                     }
                 }
@@ -180,7 +180,7 @@ public sealed partial class SharedHideout
             if (owners.Count == 0) continue;
             var level = shared?.Hideout?.Areas?.FirstOrDefault(a => a.Type == area)?.Level ?? 0;
             var db = hideoutTable.Areas.FirstOrDefault(a => a.Type == area);
-            string? template = db?.Stages != null && db.Stages.TryGetValue(level.ToString(), out var stage) ? stage.Container?.ToString() : null;
+            string? template = db?.Stages != null && db.Stages.TryGetValue(level.ToString(), out var stage) && !stage.Container.IsEmpty ? stage.Container.ToString() : null;
             areas[((int)area).ToString()] = new { Template = template, Owners = owners };
         }
         return json.Serialize(new { Ok = true, Signature = RacksSignature(), Areas = areas })!;

@@ -10,16 +10,20 @@ using EFT.InventoryLogic;
 using EFT.UI;
 using HarmonyLib;
 using JsonType;
-using Newtonsoft.Json;
-using SPT.Common.Http;
+using System.Text.Json.Serialization;
+using SPTushonka.Common.Http;
 using UnityEngine;
 using Object = UnityEngine.Object;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
     /// <summary>What the game's interaction check finds at one of the siege's places in the hideout.</summary>
     internal sealed class SiegeDoorInteractive : InteractableObject
     {
+        public SiegeDoorInteractive(System.IntPtr pointer) : base(pointer) { }
+
         // "door" (just inside the front door) or "security" (at the Security station).
         internal string Place = "door";
     }
@@ -40,32 +44,32 @@ namespace HideoutSiege
     /// </summary>
     internal static class SiegeDoorUpgrades
     {
-        internal sealed class Cost { [JsonProperty("template")] public string Template; [JsonProperty("count")] public int Count; }
+        internal sealed class Cost { [JsonPropertyName("template")] public string Template; [JsonPropertyName("count")] public int Count; }
 
         internal sealed class Upgrade
         {
-            [JsonProperty("id")] public string Id;
-            [JsonProperty("name")] public string Name;
-            [JsonProperty("description")] public string Description;
-            [JsonProperty("seconds")] public long Seconds;
-            [JsonProperty("place")] public string Place = "door";
-            [JsonProperty("repairs")] public string Repairs;
+            [JsonPropertyName("id")] public string Id;
+            [JsonPropertyName("name")] public string Name;
+            [JsonPropertyName("description")] public string Description;
+            [JsonPropertyName("seconds")] public long Seconds;
+            [JsonPropertyName("place")] public string Place = "door";
+            [JsonPropertyName("repairs")] public string Repairs;
             // One you can have again once it's done (the tablet): asked for, not built.
-            [JsonProperty("order")] public bool Order;
-            [JsonProperty("cost")] public List<Cost> Cost = new List<Cost>();
-            [JsonProperty("state")] public string State;
-            [JsonProperty("completeAt")] public long CompleteAt;
-            [JsonProperty("locked")] public string Locked;
+            [JsonPropertyName("order")] public bool Order;
+            [JsonPropertyName("cost")] public List<Cost> Cost = new List<Cost>();
+            [JsonPropertyName("state")] public string State;
+            [JsonPropertyName("completeAt")] public long CompleteAt;
+            [JsonPropertyName("locked")] public string Locked;
         }
 
         private sealed class Reply
         {
-            [JsonProperty("upgrades")] public List<Upgrade> Upgrades = new List<Upgrade>();
-            [JsonProperty("damage")] public List<SiegeDamagePart> Damage = new List<SiegeDamagePart>();
-            [JsonProperty("points")] public int Points;
+            [JsonPropertyName("upgrades")] public List<Upgrade> Upgrades = new List<Upgrade>();
+            [JsonPropertyName("damage")] public List<SiegeDamagePart> Damage = new List<SiegeDamagePart>();
+            [JsonPropertyName("points")] public int Points;
             // Whether the siege's rooms can be built.
-            [JsonProperty("rooms")] public bool Rooms;
-            [JsonProperty("barracks")] public bool Barracks;
+            [JsonPropertyName("rooms")] public bool Rooms;
+            [JsonPropertyName("barracks")] public bool Barracks;
         }
 
         /// <summary>The Barracks is built (asked of the server, as it's not known outside the hideout).</summary>
@@ -87,9 +91,9 @@ namespace HideoutSiege
         {
             try
             {
-                reply = JsonConvert.DeserializeObject<Reply>(RequestHandler.PostJson(SiegeIds.RouteProjects, SiegeBackend.Hello)) ?? new Reply();
+                reply = Json.Read<Reply>(RequestHandler.PostJson(SiegeIds.RouteProjects, SiegeBackend.Hello)) ?? new Reply();
                 fetchedAt = Time.unscaledTime;
-                if (Singleton<GameWorld>.Instantiated && Singleton<GameWorld>.Instance is HideoutGameWorld) SiegeRepairs.Refresh(reply.Upgrades, reply.Damage);
+                if (Singleton<GameWorld>.Instantiated && Interop.IsHideout(Singleton<GameWorld>.Instance)) SiegeRepairs.Refresh(reply.Upgrades, reply.Damage);
                 return true;
             }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't ask what you've built for the siege: " + e.Message); reply = new Reply(); return false; }
@@ -110,11 +114,11 @@ namespace HideoutSiege
 
         // ---- the prompts, in the hideout -----------------------------------------------------------------------
 
-        internal static void Patch(Harmony harmony)
+        internal static void Patch()
         {
             var actions = AccessTools.Method(typeof(InteractionContextHelper), nameof(InteractionContextHelper.GetAvailableActions), new[] { typeof(GamePlayerOwner), typeof(IInteractive) });
             if (actions == null) { Plugin.Log.LogWarning("[siege] The interaction prompt has moved: nothing can be built for the siege from the hideout."); return; }
-            harmony.Patch(actions, prefix: new HarmonyMethod(typeof(SiegeDoorUpgrades), nameof(Actions)));
+            new ActionsPatch(actions).Enable();
         }
 
         /// <summary>What's broken, as the server last said.</summary>
@@ -152,7 +156,7 @@ namespace HideoutSiege
             // Some had no floor under them yet (the hideout's still loading its colliders as you come in): again, until they do.
             else if (SiegeScars.Missing) SiegeScars.Show(reply.Damage, true);
             zones.RemoveAll(z => z == null);
-            bool hideout = Singleton<GameWorld>.Instantiated && Singleton<GameWorld>.Instance is HideoutGameWorld && Singleton<HideoutRepresentation>.Instantiated;
+            bool hideout = Singleton<GameWorld>.Instantiated && Interop.IsHideout(Singleton<GameWorld>.Instance) && Singleton<HideoutRepresentation>.Instantiated;
             if (zones.Count > 0 && hideout) HideBlown();
             if (zones.Count > 0 || !hideout) return;
             var style = GameObject.Find("STYLE");
@@ -196,6 +200,14 @@ namespace HideoutSiege
                 __result = new AvailableInteractionState();
             }
             return false;
+        }
+
+        private sealed class ActionsPatch : TargetedPatch
+        {
+            internal ActionsPatch(MethodBase target) : base(target) { }
+
+            [PatchPrefix]
+            private static bool Prefix(GamePlayerOwner owner, IInteractive interactive, ref AvailableInteractionState __result) => Actions(owner, interactive, ref __result);
         }
 
         private static AvailableInteractionState AtDoor()
@@ -299,7 +311,7 @@ namespace HideoutSiege
             }
             ItemRequirement[] cost = Requirements(next);
             bool can = next.Locked == null && cost.All(r => r.Fulfilled);
-            state.Actions.Add(new InteractionAction { Name = next.Repairs != null || next.Order ? next.Name.ToLower() : Loc.T("build.build", next.Name.ToLower()), Disabled = !can, Action = () => Build(next) });
+            state.Actions.Add(new InteractionAction { Name = next.Repairs != null || next.Order ? next.Name.ToLower() : Loc.T("build.build", next.Name.ToLower()), Disabled = !can, Action = new System.Action(() => Build(next)) });
             if (next.Locked != null) { Info(state, "  " + Loc.T("build.locked", next.Locked)); if (!full) return; }
             Info(state, "  " + string.Join(", ", cost.Select(r => $"{r.ItemName} {Count(r.UserItemsCount)}/{Count(r.IntCount)}")) + "  ·  " + Duration(next.Seconds));
             if (full) Info(state, next.Description);
@@ -337,7 +349,7 @@ namespace HideoutSiege
                 if (upgrade.Locked != null) { NotificationManager.DisplayWarningNotification(upgrade.Locked); return; }
                 if (!cost.All(r => r.Fulfilled)) { NotificationManager.DisplayWarningNotification(Loc.T("build.missing")); return; }
                 var handover = hideout.GetItemReferences(cost).Select(r => new ItemToHandover(r.Item, r.Count)).ToList();
-                hideout._session.StartImprovement(upgrade.Id, EAreaType.Stash, handover);
+                hideout._session.StartImprovement(upgrade.Id, EAreaType.Stash, handover.ToIl2CppList());
                 upgrade.State = "building";
                 upgrade.CompleteAt = Now + upgrade.Seconds;
                 refetchAt = Time.unscaledTime + 3f;
@@ -352,7 +364,7 @@ namespace HideoutSiege
         }
 
         private static void Info(AvailableInteractionState state, string text)
-            => state.Actions.Add(new InteractionAction { Name = text, Disabled = true, Action = () => { } });
+            => state.Actions.Add(new InteractionAction { Name = text, Disabled = true, Action = new System.Action(() => { }) });
 
         private static string Count(int n) => n >= 10000 ? n.ToString("N0") : n.ToString();
 

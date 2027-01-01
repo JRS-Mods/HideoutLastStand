@@ -29,7 +29,7 @@ namespace HideoutSiege
         internal static void Update()
         {
             var world = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null;
-            if (!(world is HideoutGameWorld) || world.MainPlayer == null) { visit = null; return; }
+            if (!Interop.IsHideout(world) || world.MainPlayer == null) { visit = null; return; }
             if (world != visit)
             {
                 visit = world;

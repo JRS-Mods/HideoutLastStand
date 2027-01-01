@@ -3,6 +3,8 @@ using EFT;
 using EFT.CameraControl;
 using HarmonyLib;
 using UnityEngine;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
@@ -29,12 +31,12 @@ namespace HideoutSiege
         private static bool draws;
         private static int failed;
 
-        internal static void Hook(Harmony harmony)
+        internal static void Hook()
         {
             try
             {
-                harmony.Patch(AccessTools.Method(typeof(GameWorld), nameof(GameWorld.OnGameStarted)), prefix: new HarmonyMethod(typeof(SiegeBloom), nameof(Add)));
-                harmony.Patch(AccessTools.Method(typeof(PrismEffects), nameof(PrismEffects.OnRenderImage)), prefix: new HarmonyMethod(typeof(SiegeBloom), nameof(Draw)));
+                new AddPatch(AccessTools.Method(typeof(GameWorld), nameof(GameWorld.OnGameStarted))).Enable();
+                new DrawPatch(AccessTools.Method(typeof(PrismEffects), nameof(PrismEffects.OnRenderImage))).Enable();
                 Plugin.Log.LogInfo("[compat] Handling HollywoodFX's bloom on the siege's camera.");
             }
             catch (Exception e) { Plugin.Log.LogWarning("[compat] HollywoodFX's bloom: " + e.Message); }
@@ -78,15 +80,24 @@ namespace HideoutSiege
             catch (Exception e) { Plugin.Log.LogWarning("[compat] HollywoodFX's bloom: " + e.Message); }
         }
 
+        private sealed class AddPatch : TargetedPatch
+        {
+            internal AddPatch(MethodBase target) : base(target) { }
+
+            [PatchPrefix]
+            private static void Prefix(GameWorld __instance) => Add(__instance);
+        }
+
         // Just before the picture is turned from HDR into what's shown, which is where a raid's camera has it.
         private static void Draw(PrismEffects __instance)
         {
-            if (!draws || !ReferenceEquals(__instance, before)) return;
+            if (!draws || !Interop.Same(__instance, before)) return;
             if (bloom == null || frames == null) { draws = false; return; }
             try
             {
                 // Nothing to draw on until the frame's been taken in, as on the first one.
-                if (!frames.GetSourceDestination(out RenderTexture from, out RenderTexture to) || from == null || to == null) return;
+                frames.GetSourceDestination(out RenderTexture from, out RenderTexture to);
+                if (from == null || to == null) return;
                 bloom.OnRenderImage(from, to);
                 failed = 0;
             }
@@ -96,6 +107,14 @@ namespace HideoutSiege
                 draws = false;
                 Plugin.Log.LogWarning("[compat] HollywoodGraphics' bloom isn't drawn in this siege: " + e.Message);
             }
+        }
+
+        private sealed class DrawPatch : TargetedPatch
+        {
+            internal DrawPatch(MethodBase target) : base(target) { }
+
+            [PatchPrefix]
+            private static void Prefix(PrismEffects __instance) => Draw(__instance);
         }
     }
 }

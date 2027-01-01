@@ -8,9 +8,11 @@ using EFT;
 using EFT.UI;
 using EFT.UI.Screens;
 using HarmonyLib;
-using Newtonsoft.Json;
-using SPT.Common.Http;
+using System.Text.Json.Serialization;
+using SPTushonka.Common.Http;
 using UnityEngine;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
@@ -110,7 +112,7 @@ namespace HideoutSiege
             get
             {
                 var app = Singleton<ClientApplication<IEftSession>>.Instance as TarkovApplication;
-                return app == null ? null : Traverse.Create(app).Field<MainMenuShowOperation>("_menuOperation").Value;
+                return app?._menuOperation;
             }
         }
 
@@ -129,7 +131,7 @@ namespace HideoutSiege
             get
             {
                 if (!OnMainMenu) return false;
-                return !Singleton<GameWorld>.Instantiated || Singleton<GameWorld>.Instance is HideoutGameWorld;
+                return !Singleton<GameWorld>.Instantiated || Interop.IsHideout(Singleton<GameWorld>.Instance);
             }
         }
 
@@ -143,7 +145,7 @@ namespace HideoutSiege
                 if (frame == playerFrame) return playerNow;
                 playerFrame = frame;
                 playerNow = null;
-                var world = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance as HideoutGameWorld : null;
+                var world = Interop.HideoutWorld;
                 if (world == null || world.MainPlayer == null) return null;
                 var screens = EftScreenManager.Instance;
                 if (screens == null) return null;
@@ -162,7 +164,7 @@ namespace HideoutSiege
 
         /// <summary>Whether the menu offers the Shared Hideout: only with Fika (alone there's nobody to share it with, and two
         /// hideouts is just confusing), and only while the setting's on.</summary>
-        internal static bool Offered => Net.FikaInstalled && Plugin.SharedButton.Value;
+        internal static bool Offered => Net.FikaInstalled && SiegeRules.SharedButton;
 
         private static MenuScreen menuScreen;
 
@@ -189,7 +191,7 @@ namespace HideoutSiege
                 }
                 if (!Offered)
                 {
-                    Plugin.Log.LogInfo(Net.FikaInstalled ? "[siege] shared: the Shared Hideout button's switched off in the settings."
+                    Plugin.Log.LogInfo(Net.FikaInstalled ? "[siege] shared: the Shared Hideout's switched off on the server (SharedHideout in config.json)."
                         : "[siege] shared: no Fika, so no Shared Hideout button: there's nobody to share it with.");
                     return;
                 }
@@ -278,18 +280,18 @@ namespace HideoutSiege
 
         private static SharedAnswer Ask(string route, object body = null)
         {
-            string answer = RequestHandler.PostJson(route, JsonConvert.SerializeObject(body ?? new { }));
-            return string.IsNullOrEmpty(answer) ? null : JsonConvert.DeserializeObject<SharedAnswer>(answer);
+            string answer = RequestHandler.PostJson(route, Json.Write(body ?? new { }));
+            return string.IsNullOrEmpty(answer) ? null : Json.Read<SharedAnswer>(answer);
         }
 
         // The position poll, ten times a second: the same request, without the line the game's request helper writes to the log
         // for each one (ten a second in everyone's log otherwise). Off the main thread.
         private static async Task<SharedAnswer> AskQuietly(string route, object body)
         {
-            byte[] sent = System.Text.Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(body));
+            byte[] sent = System.Text.Encoding.UTF8.GetBytes(Json.Write(body));
             byte[] got = await RequestHandler.HttpClient.PostAsync(route, sent);
             string answer = got == null ? null : System.Text.Encoding.UTF8.GetString(got);
-            return string.IsNullOrEmpty(answer) ? null : JsonConvert.DeserializeObject<SharedAnswer>(answer);
+            return string.IsNullOrEmpty(answer) ? null : Json.Read<SharedAnswer>(answer);
         }
 
         // The game's own reload of the profile and the hideout, as it does after an error.
@@ -307,7 +309,7 @@ namespace HideoutSiege
             else if (SharedLayouts.Active)
             {
                 // Out: the shared hideout unloaded while the other mods still write the shared files, and only then are they yours again.
-                try { if (menu.hideoutController != null) await menu.hideoutController.UnloadHideout(); }
+                try { if (menu._hideoutController != null) await menu._hideoutController.UnloadHideout().AsManaged(); }
                 catch (Exception e) { Plugin.Log.LogWarning("[siege] shared: unloading the shared hideout: " + e.Message); }
                 SharedLayouts.Active = false;
                 Plugin.Log.LogInfo("[siege] shared: the shared hideout's unloaded: the layout files are your own again.");
@@ -535,6 +537,8 @@ namespace HideoutSiege
 
         internal static void Update()
         {
+            // The server's said to put the button up or take it down.
+            if (SiegeRules.SharedButtonChanged()) OfferChanged();
             SharedLocks.Update();
             SharedPuppets.Update();
             SharedLayouts.Update();
@@ -757,6 +761,8 @@ namespace HideoutSiege
     /// <summary>The buttons moved down to make room for ours: put back when ours goes.</summary>
     internal sealed class SharedButtonPlace : MonoBehaviour
     {
+        public SharedButtonPlace(System.IntPtr pointer) : base(pointer) { }
+
         private readonly List<KeyValuePair<RectTransform, Vector2>> moved = new List<KeyValuePair<RectTransform, Vector2>>();
 
         internal void Move(RectTransform r, Vector3 worldBy)
@@ -775,33 +781,47 @@ namespace HideoutSiege
         private void OnDestroy() => Restore();
     }
 
-    [HarmonyPatch(typeof(MenuScreen), nameof(MenuScreen.Awake))]
-    internal static class SharedButtonPatch
+    internal sealed class SharedButtonPatch : ModulePatch
     {
-        [HarmonyPostfix]
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(MenuScreen), nameof(MenuScreen.Awake));
+
+        [PatchPostfix]
         private static void Postfix(MenuScreen __instance) => SharedHideout.AddButton(__instance);
     }
 
     // The menu hides and shows its buttons (in a raid, while reconnecting): the Shared Hideout's goes with HIDEOUT.
-    [HarmonyPatch(typeof(MenuScreen), nameof(MenuScreen.ChangeScreenInGameStatus))]
-    internal static class SharedButtonFollowPatch
+    internal sealed class SharedButtonFollowPatch : ModulePatch
     {
-        [HarmonyPostfix]
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(MenuScreen), nameof(MenuScreen.ChangeScreenInGameStatus));
+
+        [PatchPostfix]
         private static void Postfix(MenuScreen __instance) => SharedHideout.Follow(__instance);
     }
 
-    [HarmonyPatch(typeof(MenuScreen), nameof(MenuScreen.ChangeToReconnectionAvailable))]
-    internal static class SharedButtonReconnectPatch
+    internal sealed class SharedButtonReconnectPatch : ModulePatch
     {
-        [HarmonyPostfix]
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(MenuScreen), nameof(MenuScreen.ChangeToReconnectionAvailable));
+
+        [PatchPostfix]
         private static void Postfix(MenuScreen __instance) => SharedHideout.Follow(__instance);
     }
 
     // HIDEOUT and PLAY, while in the shared hideout: yours is put back first.
-    [HarmonyPatch(typeof(MenuScreen), nameof(MenuScreen.Click))]
-    internal static class SharedClickPatch
+    internal sealed class SharedClickPatch : ModulePatch
     {
-        [HarmonyPrefix]
-        private static bool Prefix(EMenuType menuType) => !SharedHideout.Intercept(menuType);
+        // MenuScreen.Click is copied into each button: what it calls is the menu's, which the task bar uses too, so only
+        // while the main menu's showing.
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(MainMenuShowOperation), nameof(MainMenuShowOperation.ShowScreen));
+
+        [PatchPrefix]
+        private static bool Prefix(EMenuType screen, bool turnOn) =>
+            !turnOn || !MenuShowing() || !SharedHideout.Intercept(screen);
+
+        private static bool MenuShowing()
+        {
+            if (!MonoBehaviourSingleton<CommonUI>.Instantiated) return false;
+            var menu = MonoBehaviourSingleton<CommonUI>.Instance.MenuScreen;
+            return menu != null && menu.isActiveAndEnabled;
+        }
     }
 }

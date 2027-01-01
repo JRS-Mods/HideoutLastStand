@@ -6,7 +6,7 @@ using System.Linq;
 using Comfort.Common;
 using EFT;
 using EFT.Interactive;
-using Newtonsoft.Json;
+using System.Text.Json.Serialization;
 using UnityEngine;
 using UnityEngine.AI;
 using UnityEngine.Rendering;
@@ -20,7 +20,11 @@ namespace HideoutSiege
     /// </summary>
     internal static class SiegeRaidMap
     {
-        private const int Size = 2048, Version = 4;
+        private const int Size = 2048, Version = 5;
+        // The grids the navmesh is felt over (roughly, then closely), how far apart the floors tried are, and how far
+        // from each it looks: and how long a frame it may take.
+        private const int Rough = 128, Fine = 512;
+        private const float FloorEvery = 3f, FloorReach = 2f, FrameBudget = .006f;
 
         private sealed class Kept
         {
@@ -98,7 +102,7 @@ namespace HideoutSiege
                 string png = Path.Combine(Folder, map + ".png"), about = Path.Combine(Folder, map + ".json");
                 if (File.Exists(png) && File.Exists(about))
                 {
-                    var was = JsonConvert.DeserializeObject<Kept>(File.ReadAllText(about));
+                    var was = Json.Read<Kept>(File.ReadAllText(about));
                     if (was != null && was.Version == Version)
                     {
                         var loaded = new Texture2D(2, 2, TextureFormat.RGB24, true) { name = "Hideout Siege raid map", wrapMode = TextureWrapMode.Clamp };
@@ -116,23 +120,52 @@ namespace HideoutSiege
             // A frame for the page to say it's at it, first.
             yield return null;
             float started = Time.realtimeSinceStartup;
-            NavMeshTriangulation floor;
-            try { floor = NavMesh.CalculateTriangulation(); }
-            catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't map " + map + ": " + e.Message); making = false; yield break; }
-            if (floor.vertices == null || floor.vertices.Length < 3) { Plugin.Log.LogWarning("[siege] Couldn't map " + map + ": no ground to walk on."); making = false; yield break; }
-            // Drawn off the game's own thread, so the raid doesn't stop while it is.
-            Kept made = null;
+            // This game's Unity can't hand the navmesh over as triangles, so it's felt for. First, roughly, across everywhere
+            // the map's spawns and ways out are, to find where the ground really is.
+            var marks = Marks();
+            if (marks.Count == 0) { Failed("nowhere to start from"); yield break; }
+            float minX = marks.Min(p => p.x) - 80f, maxX = marks.Max(p => p.x) + 80f, minZ = marks.Min(p => p.z) - 80f, maxZ = marks.Max(p => p.z) + 80f;
+            float roughCell = Mathf.Max(maxX - minX, maxZ - minZ) / Rough, lowest = marks.Min(p => p.y) - 10f, highest = marks.Max(p => p.y) + 30f;
+            var found = new List<Vector3>();
+            float frame = Time.realtimeSinceStartup;
+            for (int i = 0; i < Rough * Rough; i++)
+            {
+                float x = minX + (i % Rough + .5f) * roughCell, z = minZ + (i / Rough + .5f) * roughCell;
+                if (FloorAt(x, z, lowest, highest, roughCell * .75f, out float y)) found.Add(new Vector3(x, y, z));
+                if (Time.realtimeSinceStartup - frame > FrameBudget) { yield return null; frame = Time.realtimeSinceStartup; }
+            }
+            if (found.Count < 3) { Failed("no ground to walk on"); yield break; }
+            // Its size from where most of it is: a stray piece of floor far out on its own doesn't shrink the rest.
+            var xs = found.Select(p => p.x).OrderBy(v => v).ToList();
+            var zs = found.Select(p => p.z).OrderBy(v => v).ToList();
+            var ys = found.Select(p => p.y).OrderBy(v => v).ToList();
+            minX = Percentile(xs, .005f); maxX = Percentile(xs, .995f); minZ = Percentile(zs, .005f); maxZ = Percentile(zs, .995f);
+            float low = Percentile(ys, .05f), rise = Mathf.Max(3f, Percentile(ys, .98f) - low);
+            float span = Mathf.Max(maxX - minX, maxZ - minZ) + 40f;
+            var made = new Kept { Version = Version, Map = map, MinX = (minX + maxX) / 2f - span / 2f, MinZ = (minZ + maxZ) / 2f - span / 2f, Span = span, Walkable = true };
+            made.U0 = (minX - made.MinX) / span; made.U1 = (maxX - made.MinX) / span;
+            made.V0 = (minZ - made.MinZ) / span; made.V1 = (maxZ - made.MinZ) / span;
+            // Then closely, over just that: the highest floor at each point, 0 to 1 (under 0: none).
+            float cell = span / Fine, top = ys[ys.Count - 1] + 4f, bottom = ys[0] - 4f;
+            var height = new float[Fine * Fine];
+            for (int i = 0; i < height.Length; i++)
+            {
+                float x = made.MinX + (i % Fine + .5f) * cell, z = made.MinZ + (i / Fine + .5f) * cell;
+                height[i] = FloorAt(x, z, bottom, top, cell * .75f, out float y) ? Mathf.Clamp01((y - low) / rise) : -1f;
+                if (Time.realtimeSinceStartup - frame > FrameBudget) { yield return null; frame = Time.realtimeSinceStartup; }
+            }
+            // Drawn off the game's own thread, so the raid doesn't stop while it is (known to the game's runtime, for Mathf and Color32).
             Color32[] pixels = null;
             Exception failed = null;
             var drawing = System.Threading.Tasks.Task.Run(() =>
             {
-                try { pixels = Walkable(floor.vertices, floor.indices, out made); }
+                using var attached = MainThread.AttachToIl2Cpp();
+                try { pixels = Walkable(height); }
                 catch (Exception e) { failed = e; }
             });
             while (!drawing.IsCompleted) yield return null;
             making = false;
             if (failed != null || pixels == null) { Plugin.Log.LogWarning("[siege] Couldn't map " + map + ": " + (failed?.Message ?? "nothing drawn")); yield break; }
-            made.Map = map;
             var shot = new Texture2D(Size, Size, TextureFormat.RGBA32, true) { name = "Hideout Siege raid map", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, anisoLevel = 4 };
             shot.SetPixels32(pixels);
             shot.Apply(true);
@@ -144,9 +177,44 @@ namespace HideoutSiege
             {
                 Directory.CreateDirectory(Folder);
                 File.WriteAllBytes(Path.Combine(Folder, map + ".png"), ImageConversion.EncodeToPNG(shot));
-                File.WriteAllText(Path.Combine(Folder, map + ".json"), JsonConvert.SerializeObject(made));
+                File.WriteAllText(Path.Combine(Folder, map + ".json"), Json.Write(made));
             }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't keep the map of " + map + ": " + e.Message); }
+        }
+
+        private static void Failed(string why)
+        {
+            Plugin.Log.LogWarning("[siege] Couldn't map " + map + ": " + why);
+            making = false;
+        }
+
+        // Where the map's spawns and ways out are, and you.
+        private static List<Vector3> Marks()
+        {
+            var marks = new List<Vector3>();
+            try
+            {
+                foreach (var marker in Object.FindObjectsOfType<EFT.Game.Spawning.SpawnPointMarker>()) if (marker != null) marks.Add(marker.transform.position);
+                foreach (var point in Object.FindObjectsOfType<ExfiltrationPoint>()) if (point != null) marks.Add(point.transform.position);
+                var me = Singleton<GameWorld>.Instance?.MainPlayer;
+                if (me != null) marks.Add(me.Position);
+            }
+            catch (Exception e) { Plugin.Log.LogWarning("[siege] The raid map's spawns and ways out: " + e.Message); }
+            return marks;
+        }
+
+        // The highest floor at (x, z) between bottom and top, felt for from the top down; within: how far off it may be found.
+        private static bool FloorAt(float x, float z, float bottom, float top, float within, out float y)
+        {
+            for (float at = top; at >= bottom; at -= FloorEvery)
+                if (NavMesh.SamplePosition(new Vector3(x, at, z), out var hit, FloorReach, NavMesh.AllAreas)
+                    && Mathf.Abs(hit.position.x - x) <= within && Mathf.Abs(hit.position.z - z) <= within)
+                {
+                    y = hit.position.y;
+                    return true;
+                }
+            y = 0f;
+            return false;
         }
 
         private static float Percentile(List<float> sorted, float at) => sorted[Mathf.Clamp(Mathf.RoundToInt(at * (sorted.Count - 1)), 0, sorted.Count - 1)];
@@ -155,47 +223,12 @@ namespace HideoutSiege
         /// The ground you can walk on, from above: the lowest dark, upper floors and roofs lighter, and an edge where it meets
         /// what you can't walk on, so buildings and walls stand out. Where floors overlap, the highest is what's seen.
         /// </summary>
-        private static Color32[] Walkable(Vector3[] vertices, int[] indices, out Kept about)
+        private static Color32[] Walkable(float[] grid)
         {
-            // Its size from where most of it is: a stray piece of floor far out on its own doesn't shrink the rest.
-            var xs = new List<float>(indices.Length / 3);
-            var zs = new List<float>(indices.Length / 3);
-            var ys = new List<float>(indices.Length / 3);
-            for (int i = 0; i + 2 < indices.Length; i += 3)
-            {
-                Vector3 a = vertices[indices[i]], b = vertices[indices[i + 1]], c = vertices[indices[i + 2]];
-                xs.Add((a.x + b.x + c.x) / 3f);
-                zs.Add((a.z + b.z + c.z) / 3f);
-                ys.Add((a.y + b.y + c.y) / 3f);
-            }
-            xs.Sort(); zs.Sort(); ys.Sort();
-            float minX = Percentile(xs, .005f), maxX = Percentile(xs, .995f), minZ = Percentile(zs, .005f), maxZ = Percentile(zs, .995f);
-            float low = Percentile(ys, .05f), high = Percentile(ys, .98f), rise = Mathf.Max(3f, high - low);
-            float span = Mathf.Max(maxX - minX, maxZ - minZ) + 40f;
-            about = new Kept { Version = Version, MinX = (minX + maxX) / 2f - span / 2f, MinZ = (minZ + maxZ) / 2f - span / 2f, Span = span, Walkable = true };
-            about.U0 = (minX - about.MinX) / span; about.U1 = (maxX - about.MinX) / span;
-            about.V0 = (minZ - about.MinZ) / span; about.V1 = (maxZ - about.MinZ) / span;
-            float scale = Size / span, mx = about.MinX, mz = about.MinZ;
-            // How high each pixel's floor is, 0 to 1 (under 0: none).
             var height = new float[Size * Size];
-            for (int i = 0; i < height.Length; i++) height[i] = -1f;
-            for (int i = 0; i + 2 < indices.Length; i += 3)
-            {
-                Vector3 va = vertices[indices[i]], vb = vertices[indices[i + 1]], vc = vertices[indices[i + 2]];
-                Vector2 a = new Vector2((va.x - mx) * scale, (va.z - mz) * scale), b = new Vector2((vb.x - mx) * scale, (vb.z - mz) * scale), c = new Vector2((vc.x - mx) * scale, (vc.z - mz) * scale);
-                float area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
-                if (Mathf.Abs(area) < 1e-5f) continue;
-                float up = Mathf.Clamp01(((va.y + vb.y + vc.y) / 3f - low) / rise);
-                int x0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.x, Mathf.Min(b.x, c.x)))), x1 = Mathf.Min(Size - 1, Mathf.CeilToInt(Mathf.Max(a.x, Mathf.Max(b.x, c.x))));
-                int y0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.y, Mathf.Min(b.y, c.y)))), y1 = Mathf.Min(Size - 1, Mathf.CeilToInt(Mathf.Max(a.y, Mathf.Max(b.y, c.y))));
-                for (int y = y0; y <= y1; y++)
-                    for (int x = x0; x <= x1; x++)
-                    {
-                        float px = x + .5f, py = y + .5f;
-                        float u = ((b.x - a.x) * (py - a.y) - (px - a.x) * (b.y - a.y)) / area, v = ((px - a.x) * (c.y - a.y) - (c.x - a.x) * (py - a.y)) / area;
-                        if (u >= -.02f && v >= -.02f && u + v <= 1.02f && height[y * Size + x] < up) height[y * Size + x] = up;
-                    }
-            }
+            for (int y = 0; y < Size; y++)
+                for (int x = 0; x < Size; x++)
+                    height[y * Size + x] = grid[y * Fine / Size * Fine + x * Fine / Size];
             var back = new Color32(14, 17, 17, 255);
             var pixels = new Color32[Size * Size];
             for (int y = 0; y < Size; y++)

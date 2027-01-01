@@ -6,22 +6,20 @@
     <Authors>JRS</Authors>
     <Company>JRS</Company>
     <Copyright>Copyright © 2026 JRS</Copyright>
-    <Version>1.0.4</Version>
+    <Version>3.0.0</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
     <DebugType>none</DebugType>
-    <SPTPath Condition="'$(SPTPath)' == ''">F:\SPT</SPTPath>
-    <Runtime>$(SPTPath)\SPT_Runtime</Runtime>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\shared\SiegeIds.cs" Link="SiegeIds.cs" />
     <EmbeddedResource Include="..\locales\server\en.json" LogicalName="HideoutSiege.Server.en.json" />
-    <Reference Include="0Harmony" HintPath="$(Runtime)/0Harmony.dll" Private="false" />
-    <Reference Include="SPTarkov.DI" HintPath="$(Runtime)\SPTarkov.DI.dll" Private="false" />
-    <Reference Include="SPTarkov.Server.Core" HintPath="$(Runtime)\SPTarkov.Server.Core.dll" Private="false" />
-    <Reference Include="SPTarkov.Common" HintPath="$(Runtime)\SPTarkov.Common.dll" Private="false" />
-    <Reference Include="SPTarkov.Reflection" HintPath="$(Runtime)\SPTarkov.Reflection.dll" Private="false" />
-    <Reference Include="SemanticVersioning" HintPath="$(Runtime)\SemanticVersioning.dll" Private="false" />
+    <PackageReference Include="SPTushonka.Common" Version="5.0.0" PrivateAssets="all" />
+    <PackageReference Include="SPTushonka.DI" Version="5.0.0" PrivateAssets="all" />
+    <PackageReference Include="SPTushonka.Server.Core" Version="5.0.0" PrivateAssets="all" />
+    <PackageReference Include="SPTushonka.Reflection" Version="5.0.0" PrivateAssets="all" />
   </ItemGroup>
 </Project>

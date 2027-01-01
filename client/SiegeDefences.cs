@@ -10,10 +10,13 @@ using EFT.Hideout;
 using EFT.Interactive;
 using EFT.InventoryLogic;
 using EFT.UI;
-using Newtonsoft.Json;
-using SPT.Common.Http;
+using System.Text.Json.Serialization;
+using SPTushonka.Common.Http;
 using UnityEngine;
 using Object = UnityEngine.Object;
+using System.Reflection;
+using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
@@ -31,7 +34,7 @@ namespace HideoutSiege
                 var keys = new List<ResourceKey> { new ResourceKey { path = SiegeGun.Bundle } };
                 foreach (string template in new[] { SiegeGun.BeltTemplate, SiegeGun.RoundTemplate })
                     keys.Add(factory.CreateItem(MongoID.Generate(), template, null).Prefab);
-                await Singleton<ObjectsFactory>.Instance.LoadBundlesAndCreatePools(ObjectsFactory.PoolsCategory.Raid, ObjectsFactory.AssemblyType.Local, keys.ToArray(), Diz.Jobs.JobYieldPriority.General, null, ObjectsFactory.DefaultCancellationToken);
+                await Singleton<ObjectsFactory>.Instance.LoadBundlesAndCreatePools(ObjectsFactory.PoolsCategory.Raid, ObjectsFactory.AssemblyType.Local, keys.ToIl2CppList(), Diz.Jobs.JobYieldPriority.General, null, ObjectsFactory.DefaultCancellationToken).AsManaged();
                 Loaded = true;
                 Plugin.Log.LogInfo("[siege] The sentries are loaded.");
                 SiegeGun.SpawnIfWaiting();
@@ -118,14 +121,14 @@ namespace HideoutSiege
                     new InteractionAction
                     {
                         Name = name,
-                        Action = () =>
+                        Action = new System.Action(() =>
                         {
                             lastUsed[type] = SiegeState.Wave;
                             Use(type, level, owner.Player);
                             owner.Player.UpdateInteractionCast();
-                        },
+                        }),
                     },
-                },
+                }.ToIl2CppList(),
             };
         }
 
@@ -332,7 +335,7 @@ namespace HideoutSiege
                 loading = true;
                 try
                 {
-                    var token = Singleton<IEasyAssets>.Instance.Retain(new[] { Bundle });
+                    var token = Singleton<IEasyAssets>.Instance.Retain(new[] { Bundle }.ToIl2CppList());
                     await EFT.EasyAssetsExtensions.LoadBundles(token);
                     prefab = Singleton<IEasyAssets>.Instance.GetAsset<GameObject>(Bundle, Asset);
                     if (prefab == null) Plugin.Log.LogWarning("[siege] The sentry's model didn't load, so it's not in the decor panel.");
@@ -347,7 +350,7 @@ namespace HideoutSiege
                 answer = null;
                 try
                 {
-                    var reply = JsonConvert.DeserializeObject<Stock>(said);
+                    var reply = Json.Read<Stock>(said);
                     OverhaulKnown = reply.Overhaul;
                     int owned = reply.Guns.Count;
                     if (owned != offeredFor)
@@ -417,7 +420,7 @@ namespace HideoutSiege
         // What the server says is in each sentry in the stash (a Fika headless gets its player's), and who placed the ones placed.
         private static Stock Ask(List<string> decor)
         {
-            try { return JsonConvert.DeserializeObject<Stock>(RequestHandler.PostJson(SiegeIds.RouteSentry, JsonConvert.SerializeObject(new { Decor = decor }))) ?? new Stock(); }
+            try { return Json.Read<Stock>(RequestHandler.PostJson(SiegeIds.RouteSentry, Json.Write(new { Decor = decor }))) ?? new Stock(); }
             catch (Exception e)
             {
                 Plugin.Log.LogWarning("[siege] Couldn't ask the server what's in your sentries, so there are none this siege: " + e.Message);
@@ -575,7 +578,11 @@ namespace HideoutSiege
             guns[number] = gun;
             var scene = LocationScene.LoadedScenes.FirstOrDefault();
             // The hideout's scene has an empty list of these already, so it's replaced rather than added to: with every sentry.
-            if (scene != null) HarmonyLib.Traverse.Create(scene).Field<Dictionary<Type, Array>>("_typeToContainer").Value[typeof(StationaryWeapon)] = guns.OrderBy(p => p.Key).Select(p => p.Value).ToArray();
+            if (scene != null)
+            {
+                Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<StationaryWeapon> all = guns.OrderBy(p => p.Key).Select(p => p.Value).ToArray();
+                scene._typeToContainer[Il2CppInterop.Runtime.Il2CppType.Of<StationaryWeapon>()] = new Il2CppSystem.Array(all.Pointer);
+            }
             Plugin.Log.LogInfo($"[siege] Sentry {number + 1} at {where:F2}, facing {wanted.normalized:F2}, operator at {gun.OperatorPosition:F2}, {item.GetCurrentMagazine()?.Count} rounds on its belt.");
             try { SiegeTurret.Attach(number, root, gun, aimAt, rounds.Where(r => r.Count > 0).GroupBy(r => r.Template).ToDictionary(g => g.Key, g => g.Sum(r => r.Count)), slot?.Placer); }
             catch (Exception e) { Plugin.Log.LogWarning($"[siege] Sentry {number + 1} can't mind its corner by itself: " + e); }
@@ -646,7 +653,7 @@ namespace HideoutSiege
                         Used = p.Value.Select(r => new { Template = r.Key, Count = r.Value }).ToList(),
                     }).ToList(),
                 };
-                RequestHandler.PostJson(SiegeIds.RouteSentryUsed, JsonConvert.SerializeObject(body));
+                RequestHandler.PostJson(SiegeIds.RouteSentryUsed, Json.Write(body));
                 Plugin.Log.LogInfo($"[siege] Told the server what the sentries fired: {fired.Sum(p => p.Value.Values.Sum())} rounds from {fired.Count} guns.");
             }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't tell the server what the sentries fired: " + e.Message); }
@@ -669,6 +676,8 @@ namespace HideoutSiege
     /// </summary>
     internal sealed class SiegeSentryArc : MonoBehaviour
     {
+        public SiegeSentryArc(System.IntPtr pointer) : base(pointer) { }
+
         // The way the model faces, in its own space.
         internal Vector3 Facing = Vector3.forward;
         private GameObject fan;
@@ -689,7 +698,7 @@ namespace HideoutSiege
             if (Time.unscaledTime < nextLook) return;
             nextLook = Time.unscaledTime + 1f;
             var world = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null;
-            if (!(world is HideoutGameWorld)) return;
+            if (!Interop.IsHideout(world)) return;
             foreach (var t in SiegeDecor.Raw(SiegeGun.DecorKey))
                 if (t != null && t.GetComponent<SiegeSentryArc>() == null)
                 {
@@ -760,9 +769,9 @@ namespace HideoutSiege
             // Both ways round, so it shows whichever side the shader the game has culls.
             for (int i = 1; i <= steps; i++) { triangles.Add(0); triangles.Add(i + 1); triangles.Add(i); triangles.Add(0); triangles.Add(i); triangles.Add(i + 1); }
             mesh.Clear();
-            mesh.SetVertices(points);
-            mesh.SetColors(colours);
-            mesh.SetTriangles(triangles, 0);
+            mesh.SetVertices(points.ToIl2CppList());
+            mesh.SetColors(colours.ToIl2CppList());
+            mesh.SetTriangles(triangles.ToArray(), 0);
             mesh.RecalculateBounds();
             fan.GetComponent<MeshFilter>().sharedMesh = mesh;
         }
@@ -784,12 +793,13 @@ namespace HideoutSiege
 {
     // The game ends a pickup when the item's move reports back. Fika forgets who to report to if the move doesn't finish instantly, as the
     // first gun's doesn't, so you'd stay in the pickup with no mouse look until its 5 second limit. A pickup's over soon after the item's moved.
-    [HarmonyLib.HarmonyPatch(typeof(EFT.PickUpState), nameof(EFT.PickUpState.ManualAnimatorMoveUpdate))]
-    internal static class PickupEndsPatch
+    internal sealed class PickupEndsPatch : ModulePatch
     {
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(EFT.PickUpState), nameof(EFT.PickUpState.ManualAnimatorMoveUpdate));
+
         private const float Overrun = .3f;
 
-        [HarmonyLib.HarmonyPostfix]
+        [PatchPostfix]
         private static void Postfix(EFT.PickUpState __instance)
         {
             if (!SiegeLauncher.InSiege || __instance.MovementContext.PickupAction != null) return;
@@ -800,10 +810,11 @@ namespace HideoutSiege
 
     // The sentries mind themselves: nobody takes one over by hand (the user, 2026-12-13). The game hides the emplacement while
     // someone's on it and shows it again as they leave, which is how one was seen to vanish.
-    [HarmonyLib.HarmonyPatch(typeof(InteractionContextHelper), nameof(InteractionContextHelper.GetAvailableActions), new[] { typeof(GamePlayerOwner), typeof(StationaryWeapon) })]
-    internal static class SentryNoOperatePatch
+    internal sealed class SentryNoOperatePatch : ModulePatch
     {
-        [HarmonyLib.HarmonyPrefix]
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(InteractionContextHelper), nameof(InteractionContextHelper.GetAvailableActions), new[] { typeof(GamePlayerOwner), typeof(StationaryWeapon) });
+
+        [PatchPrefix]
         private static bool Prefix(StationaryWeapon stationaryWeapon, ref AvailableInteractionState __result)
         {
             if (!SiegeLauncher.InSiege || stationaryWeapon == null || !SiegeGun.IsSentry(stationaryWeapon)) return true;
@@ -813,19 +824,23 @@ namespace HideoutSiege
     }
 
     // One press takes everything a mannequin has, instead of one thing at a time.
-    [HarmonyLib.HarmonyPatch(typeof(InteractionContextHelper), nameof(InteractionContextHelper.GetAvailableActions), new[] { typeof(GamePlayerOwner), typeof(LootItem) })]
-    internal static class TakeLoadoutPatch
+    internal sealed class TakeLoadoutPatch : ModulePatch
     {
-        [HarmonyLib.HarmonyPostfix]
-        private static void Postfix(GamePlayerOwner owner, LootItem lootItem, ref AvailableInteractionState __result)
+        // The LootItem one is a copy inside this.
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(InteractionContextHelper), nameof(InteractionContextHelper.GetAvailableActions), new[] { typeof(GamePlayerOwner), typeof(IInteractive) });
+
+        [PatchPostfix]
+        private static void Postfix(GamePlayerOwner owner, IInteractive interactive, ref AvailableInteractionState __result)
         {
+            var lootItem = (interactive as Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase)?.TryCast<LootItem>();
+            if (lootItem == null) return;
             if (!SiegeLauncher.InSiege || __result?.Actions == null) return;
             int mannequin = SiegeGear.MannequinOf(lootItem);
             if (mannequin == 0) return;
             __result.Actions.Add(new InteractionAction
             {
                 Name = Loc.T("gear.takeMannequin", mannequin),
-                Action = () => Plugin.Instance.StartCoroutine(SiegeGear.TakeLoadout(owner.Player, mannequin)),
+                Action = new System.Action(() => Plugin.Instance.StartCoroutine(SiegeGear.TakeLoadout(owner.Player, mannequin))),
             });
         }
     }

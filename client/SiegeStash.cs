@@ -7,8 +7,8 @@ using EFT.Hideout;
 using EFT.Interactive;
 using EFT.InventoryLogic;
 using EFT.UI;
-using Newtonsoft.Json;
-using SPT.Common.Http;
+using System.Text.Json.Serialization;
+using SPTushonka.Common.Http;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -97,12 +97,12 @@ namespace HideoutSiege
             if (string.IsNullOrEmpty(owner)) return;
             asking = true;
             askAt = Time.time + 5f;
-            string body = JsonConvert.SerializeObject(new { Owner = owner });
+            string body = Json.Write(new { Owner = owner });
             Task.Run(() =>
             {
                 try
                 {
-                    var joined = JsonConvert.DeserializeObject<Joined>(RequestHandler.PostJson(SiegeIds.RouteJoin, body));
+                    var joined = Json.Read<Joined>(RequestHandler.PostJson(SiegeIds.RouteJoin, body));
                     if (joined != null) number = joined.Box;
                 }
                 catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't ask the server which stash box is yours: " + e.Message); }
@@ -120,15 +120,15 @@ namespace HideoutSiege
             {
                 Actions = new List<InteractionAction>
                 {
-                    new InteractionAction { Name = Loc.T("stash.open"), Action = () => Open(owner, container) },
-                },
+                    new InteractionAction { Name = Loc.T("stash.open"), Action = new System.Action(() => Open(owner, container)) },
+                }.ToIl2CppList(),
             };
         }
 
         // As the game opens a bag lying on the floor.
         private static void Open(GamePlayerOwner owner, CompoundItem container)
         {
-            if (box == null || !ReferenceEquals(box.Item.Owner, box.ItemOwner))
+            if (box == null || !Interop.Same(box.Item.Owner, box.ItemOwner))
             {
                 SiegeState.Notify(Loc.T("stash.notHere"));
                 return;
@@ -149,7 +149,7 @@ namespace HideoutSiege
         internal static void Split(bool myHideout, List<string> untouched, List<Item> added, List<Item> deposited)
         {
             // Only while it's still where it was put: carried off, it's on someone, and goes with them.
-            if (box == null || !(box.Item is CompoundItem container) || !ReferenceEquals(box.Item.Owner, box.ItemOwner)) return;
+            if (box == null || !(box.Item is CompoundItem container) || !Interop.Same(box.Item.Owner, box.ItemOwner)) return;
             foreach (var grid in container.Grids)
                 foreach (var top in grid.Items)
                 {
@@ -160,7 +160,7 @@ namespace HideoutSiege
                     }
                     foreach (var item in top.GetAllItems())
                     {
-                        if (ReferenceEquals(item, top)) untouched.Add(item.Id);
+                        if (Interop.Same(item, top)) untouched.Add(item.Id);
                         else if (IsCopy(item) && CopiesUpTo(item, top)) untouched.Add(item.Id);
                         else if (!IsCopy(item) && item.Parent?.Container?.ParentItem is Item holder && IsCopy(holder) && CopiesUpTo(holder, top)) added.Add(item);
                     }
@@ -171,7 +171,7 @@ namespace HideoutSiege
         internal static List<Item> Contents()
         {
             var found = new List<Item>();
-            if (box == null || !(box.Item is CompoundItem container) || !ReferenceEquals(box.Item.Owner, box.ItemOwner)) return found;
+            if (box == null || !(box.Item is CompoundItem container) || !Interop.Same(box.Item.Owner, box.ItemOwner)) return found;
             foreach (var grid in container.Grids) found.AddRange(grid.Items);
             return found;
         }
@@ -181,7 +181,7 @@ namespace HideoutSiege
         // Every container between this and the top is a copy too: something of yours inside a new bag isn't where it was.
         private static bool CopiesUpTo(Item item, Item top)
         {
-            for (Item at = item; at != null && !ReferenceEquals(at, top); at = at.Parent?.Container?.ParentItem as Item)
+            for (Item at = item; at != null && !Interop.Same(at, top); at = at.Parent?.Container?.ParentItem as Item)
                 if (!IsCopy(at)) return false;
             return true;
         }

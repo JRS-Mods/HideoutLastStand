@@ -5,6 +5,9 @@ using EFT;
 using EFT.Hideout;
 using EFT.InventoryLogic;
 using UnityEngine;
+using System.Reflection;
+using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
@@ -48,7 +51,7 @@ namespace HideoutSiege
                     return;
                 }
             }
-            if (!Plugin.SiegeEvents.Value || waves < 2) return;
+            if (!SiegeRules.SiegeEvents || waves < 2) return;
             // Rolled from the siege's own roll alone, so Intelligence can tell you ahead what it'll bring; one that can't
             // happen here (a surge with no generator, a cave-in with no tunnel) just doesn't.
             foreach (var e in Roll(waves, seed))
@@ -93,7 +96,7 @@ namespace HideoutSiege
             get
             {
                 if (TestForce != null && TestForce.Split(',').Any(n => n.Trim().Equals(nameof(Kind.Smoke), System.StringComparison.OrdinalIgnoreCase))) return true;
-                if (!Plugin.SiegeEvents.Value) return false;
+                if (!SiegeRules.SiegeEvents) return false;
                 int tier = DefenceRating.Tier(DefenceRating.Percent(HideoutCopy.Levels()));
                 int waves = SiegeModes.Scale(DefenceRating.Waves(tier, HideoutCopy.Seed)).Length;
                 return Roll(waves, HideoutCopy.Seed ?? 0).ContainsKey(Kind.Smoke);
@@ -123,6 +126,7 @@ namespace HideoutSiege
             {
                 case "vents": SiegeSmoke.Clear(); break;
                 case "breaker": SiegeGenerator.ResetBreaker(); break;
+                case "leaveEndless": SiegeDirector.Instance?.LeaveEndless(); break;
                 default:
                     if (action != null && action.StartsWith("rebuild:")) SiegeRebuild.Asked(action.Substring(8));
                     break;
@@ -248,10 +252,11 @@ namespace HideoutSiege
     }
 
     // Each smoke grenade as it goes off.
-    [HarmonyLib.HarmonyPatch(typeof(SmokeGrenade), nameof(SmokeGrenade.OnExplosion))]
-    internal static class SmokeExplodedPatch
+    internal sealed class SmokeExplodedPatch : ModulePatch
     {
-        [HarmonyLib.HarmonyPostfix]
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(SmokeGrenade), nameof(SmokeGrenade.OnExplosion));
+
+        [PatchPostfix]
         private static void Postfix(SmokeGrenade __instance)
         {
             try { SiegeSmoke.Exploded(__instance); SiegeGas.Exploded(__instance); }
@@ -260,10 +265,11 @@ namespace HideoutSiege
     }
 
     // In the smoke, nobody sees far: a bot in it, or looking from beside it.
-    [HarmonyLib.HarmonyPatch(typeof(LookSensor), nameof(LookSensor.CalcVisibleDistance))]
-    internal static class SmokeSightPatch
+    internal sealed class SmokeSightPatch : ModulePatch
     {
-        [HarmonyLib.HarmonyPostfix]
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(LookSensor), nameof(LookSensor.CalcVisibleDistance));
+
+        [PatchPostfix]
         private static void Postfix(LookSensor __instance)
         {
             if (!SiegeSmoke.Any || __instance._botOwner == null || !SiegeSmoke.In(__instance._botOwner.Position)) return;

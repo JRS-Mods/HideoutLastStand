@@ -41,7 +41,7 @@ mv "$T/client" $SPT/BepInEx/plugins/Fika && mv "$T/server" $SPT/SPT_Runtime/user
 mv "$T/HideoutSiege.Fika.dll" $SPT/BepInEx/plugins/HideoutSiege/ 2>/dev/null
 rmdir "$T"
 rm -rf $SPT/BepInEx/plugins/HideoutSiege.Dev
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'D:\Tushonka - Hideout Siege\build.ps1' 2>&1 | grep -E " error |Installed|failed"
+dotnet build 'D:\Tushonka - Hideout Siege\HideoutLastStand.csproj' -p:Install=true -nologo 2>&1 | grep -E " error |Installed|failed"
 cmp -s "$KEEP/profile.json" "$PROFILE" && cmp -s "$KEEP/config.cfg" "$CFG" && [ -d $SPT/BepInEx/plugins/Fika ] && rm -rf "$KEEP" && echo "Profile, settings and Fika are back as they were."
 grep -aE "\[siege\] (.*ventilation|.*threw smoke|A smoke throw|Fighting, wave|Won|Lost|.*smoke for)|\[test\] (Pictured the smoke|The smoke)|\[Error  :Tushonka|Smoke:" dev/last_test_smoke.log | cut -d: -f2- | cut -c1-200 | tail -40
 echo "== frame rate by wave"

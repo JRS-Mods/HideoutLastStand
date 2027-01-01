@@ -3,8 +3,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
-using BepInEx.Bootstrap;
+using BepInEx.Unity.IL2CPP;
 using EFT;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 
 namespace HideoutSiege
@@ -57,7 +58,7 @@ namespace HideoutSiege
 
         internal static void Load()
         {
-            if (!Chainloader.PluginInfos.ContainsKey(BigBrainId)) return;
+            if (!IL2CPPChainloader.Instance.Plugins.ContainsKey(BigBrainId)) return;
             try
             {
                 string path = Path.Combine(Plugin.Folder, LinkFile);
@@ -474,7 +475,7 @@ namespace HideoutSiege
 
         // What a stalled bot is up against on its way to its next corner: anything solid at all, named, so a piece of the
         // hideout its walking can't get past (but its floor goes through) can be found.
-        private static readonly RaycastHit[] wayHits = new RaycastHit[8];
+        private static readonly Il2CppStructArray<RaycastHit> wayHits = new Il2CppStructArray<RaycastHit>(8);
 
         private static string InTheWay(BotOwner bot)
         {

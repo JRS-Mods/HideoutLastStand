@@ -60,7 +60,7 @@ cp "$KEEP/profile.json" "$PROFILE"; cp "$KEEP/config.cfg" "$CFG"; [ -f "$KEEP/pi
 rm -f "$STATE"; [ -f "$KEEP/state.json" ] && cp "$KEEP/state.json" "$STATE"
 rm -f "$DECOR"; [ -f "$KEEP/decor.json" ] && cp "$KEEP/decor.json" "$DECOR"
 rm -rf $SPT/BepInEx/plugins/HideoutSiege.Dev
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'D:\Tushonka - Hideout Siege\build.ps1' 2>&1 | grep -E " error |Installed|failed"
+dotnet build 'D:\Tushonka - Hideout Siege\HideoutLastStand.csproj' -p:Install=true -nologo 2>&1 | grep -E " error |Installed|failed"
 cmp -s "$KEEP/profile.json" "$PROFILE" && cmp -s "$KEEP/config.cfg" "$CFG" && { [ ! -f "$KEEP/decor.json" ] || cmp -s "$KEEP/decor.json" "$DECOR"; } && rm -rf "$KEEP" && echo "Profile and settings are back as they were."
 grep -aE "\[areas\]|\[siege\] .*(entr|Sentry|sentr)|\[test\] (Shutters|Sentry arc|Areas|No area|Selecting|Leaving|Building|The build|Can.t build|After finishing|The profile says)|Hideout Last Stand: the Surveillance|There is no stage|Exception" dev/last_test_areas.log | cut -c1-260 | head -30
 grep -a "Surveillance, Shutter\|couldn't add the siege's areas" $SPT/BepInEx/siege_server.log | cut -c1-200 | head -3

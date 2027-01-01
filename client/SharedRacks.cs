@@ -9,10 +9,12 @@ using EFT;
 using EFT.Hideout;
 using EFT.InventoryLogic;
 using HarmonyLib;
-using SPT.Common.Http;
+using SPTushonka.Common.Http;
 using UnityEngine;
 using Grid = EFT.InventoryLogic.Grid;
 using Object = UnityEngine.Object;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
@@ -73,20 +75,15 @@ namespace HideoutSiege
         /// <summary>The others' dressed mannequins as last shown, for a siege of the shared hideout to dress them too (SiegeMannequins).</summary>
         internal static CompoundItem RaidStands { get; private set; }
 
-        internal static void Patch(Harmony harmony)
+        internal static void Patch()
         {
             try
             {
-                harmony.Patch(AccessTools.Method(typeof(Grid), nameof(Grid.CheckLayout), new[] { typeof(IntVec2), typeof(LocationInGrid) }),
-                    postfix: new HarmonyMethod(typeof(SharedRacks), nameof(CheckLayoutPostfix)));
-                harmony.Patch(AccessTools.Method(typeof(Grid), nameof(Grid.FindFreeSpace), new[] { typeof(Item) }),
-                    postfix: new HarmonyMethod(typeof(SharedRacks), nameof(FindFreeSpacePostfix)));
-                harmony.Patch(AccessTools.Method(typeof(Slot), nameof(Slot.CheckConditions)),
-                    prefix: new HarmonyMethod(typeof(SharedRacks), nameof(CheckConditionsPrefix)));
-                harmony.Patch(AccessTools.Method(typeof(HideoutAreaStashController), nameof(HideoutAreaStashController.GetSpawnPoint)),
-                    prefix: new HarmonyMethod(typeof(SharedRacks), nameof(GetSpawnPointPrefix)));
-                harmony.Patch(AccessTools.Method(typeof(HideoutAreaStashController), nameof(HideoutAreaStashController.Dispose)),
-                    prefix: new HarmonyMethod(typeof(SharedRacks), nameof(DisposePrefix)));
+                new CheckLayoutPostfixPatch(AccessTools.Method(typeof(Grid), nameof(Grid.CheckLayout), new[] { typeof(IntVec2), typeof(LocationInGrid) })).Enable();
+                new FindFreeSpacePostfixPatch(AccessTools.Method(typeof(Grid), nameof(Grid.FindFreeSpace), new[] { typeof(Item) })).Enable();
+                new CheckConditionsPrefixPatch(AccessTools.Method(typeof(Slot), nameof(Slot.CheckConditions))).Enable();
+                new GetSpawnPointPrefixPatch(AccessTools.Method(typeof(HideoutAreaStashController), nameof(HideoutAreaStashController.GetSpawnPoint))).Enable();
+                new DisposePrefixPatch(AccessTools.Method(typeof(HideoutAreaStashController), nameof(HideoutAreaStashController.Dispose))).Enable();
             }
             catch (Exception e)
             {
@@ -113,7 +110,7 @@ namespace HideoutSiege
                 {
                     byte[] answer = await RequestHandler.HttpClient.PostAsync(SiegeIds.RouteSharedRacks, Encoding.UTF8.GetBytes("{}"));
                     string text = answer == null ? null : Encoding.UTF8.GetString(answer);
-                    return string.IsNullOrEmpty(text) ? null : text.ParseJsonTo<View>();
+                    return string.IsNullOrEmpty(text) ? null : Json.Read<View>(text);
                 });
             }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] shared: couldn't fetch the others' things on the racks: " + e.Message); }
@@ -132,7 +129,7 @@ namespace HideoutSiege
             if (!dirty && now < nextLook) return;
             // Only in the hideout itself: in a siege (the shared one's defence) there's nothing here to show them on, and the search
             // for the racks cost 50-65 ms every 30 s all through it.
-            if (!(Comfort.Common.Singleton<EFT.GameWorld>.Instance is HideoutGameWorld)) { nextLook = now + 1f; return; }
+            if (!Interop.IsHideout(Comfort.Common.Singleton<EFT.GameWorld>.Instance)) { nextLook = now + 1f; return; }
             nextLook = now + 1f;
             if (view == null) return;
             var scene = Scene();
@@ -155,8 +152,8 @@ namespace HideoutSiege
             // The racks are the game's own areas: they don't come and go during a visit, so they're searched for again only in a new
             // hideout scene or if one's gone (a whole-scene search took 50 ms).
             var world = Comfort.Common.Singleton<EFT.GameWorld>.Instance;
-            if (!lost && rackAreas.Count > 0 && ReferenceEquals(world, rackWorld)) return rackAreas;
-            if (rackAreas.Count == 0 && ReferenceEquals(world, rackWorld) && now - rackAreasAt < 5f) return rackAreas;
+            if (!lost && rackAreas.Count > 0 && Interop.Same(world, rackWorld)) return rackAreas;
+            if (rackAreas.Count == 0 && Interop.Same(world, rackWorld) && now - rackAreasAt < 5f) return rackAreas;
             rackAreasAt = now;
             rackWorld = world;
             rackAreas.Clear();
@@ -240,7 +237,7 @@ namespace HideoutSiege
                     controller.Init(null, stash._inventoryController, null, area.AreaTemplate.stashGridStep, area.CurrentLevel.StashObjectsSpawnPoints, stash._mannequinPoses);
                     controller.SetStash(built.Box);
                     record.Controller = controller;
-                    record.Setting = controller.UpdateStash();
+                    record.Setting = controller.UpdateStash().AsManaged();
                     said.Add($"{SharedHideout.AreaName((int)kind)}: {string.Join(", ", built.Whose)}");
                 }
                 catch (Exception e) { Plugin.Log.LogWarning($"[siege] shared: couldn't show the others' things on the {SharedHideout.AreaName((int)kind)}: {e.Message}"); }
@@ -448,6 +445,14 @@ namespace HideoutSiege
                 if (record.Real == __instance && record.Controller != null) Retire(record);
         }
 
+        private sealed class DisposePrefixPatch : TargetedPatch
+        {
+            internal DisposePrefixPatch(MethodBase target) : base(target) { }
+
+            [PatchPrefix]
+            private static void Prefix(HideoutAreaStashController __instance) => DisposePrefix(__instance);
+        }
+
         // ---- keeping their places theirs ----
 
         // A rack cell under someone else's gun is never free for yours.
@@ -457,6 +462,14 @@ namespace HideoutSiege
             var rect = new RectInt(location.x, location.y, itemSize.X, itemSize.Y);
             foreach (var r in taken)
                 if (Overlap(r, rect)) { __result = false; return; }
+        }
+
+        private sealed class CheckLayoutPostfixPatch : TargetedPatch
+        {
+            internal CheckLayoutPostfixPatch(MethodBase target) : base(target) { }
+
+            [PatchPostfix]
+            private static void Postfix(Grid __instance, IntVec2 itemSize, LocationInGrid location, ref bool __result) => CheckLayoutPostfix(__instance, itemSize, location, ref __result);
         }
 
         // Somewhere free for a thing put on the rack without saying where (a quick move): never where someone else's are.
@@ -479,12 +492,28 @@ namespace HideoutSiege
             }
         }
 
+        private sealed class FindFreeSpacePostfixPatch : TargetedPatch
+        {
+            internal FindFreeSpacePostfixPatch(MethodBase target) : base(target) { }
+
+            [PatchPostfix]
+            private static void Postfix(Grid __instance, Item item, ref LocationInGrid __result) => FindFreeSpacePostfix(__instance, item, ref __result);
+        }
+
         // Your mannequin on a stand someone else has dressed theirs on: nothing goes on it.
         private static bool CheckConditionsPrefix(Slot __instance, bool ignoreRestrictions, ref Option<bool> __result)
         {
             if (takenBodies.Count == 0 || ignoreRestrictions || !takenBodies.Contains(__instance.ParentItem)) return true;
             __result = new Slot.SlotLockedError(__instance);
             return false;
+        }
+
+        private sealed class CheckConditionsPrefixPatch : TargetedPatch
+        {
+            internal CheckConditionsPrefixPatch(MethodBase target) : base(target) { }
+
+            [PatchPrefix]
+            private static bool Prefix(Slot __instance, bool ignoreRestrictions, ref Option<bool> __result) => CheckConditionsPrefix(__instance, ignoreRestrictions, ref __result);
         }
 
         // ... and it isn't set out, so theirs is what's seen there.
@@ -494,6 +523,14 @@ namespace HideoutSiege
             spawnPoint = null;
             __result = false;
             return false;
+        }
+
+        private sealed class GetSpawnPointPrefixPatch : TargetedPatch
+        {
+            internal GetSpawnPointPrefixPatch(MethodBase target) : base(target) { }
+
+            [PatchPrefix]
+            private static bool Prefix(HideoutAreaStashController __instance, IContainer container, ref StashItemModelSpawnPoint spawnPoint, ref bool __result) => GetSpawnPointPrefix(__instance, container, ref spawnPoint, ref __result);
         }
     }
 }

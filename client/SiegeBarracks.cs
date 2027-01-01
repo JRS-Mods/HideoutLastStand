@@ -5,9 +5,11 @@ using Comfort.Common;
 using EFT;
 using EFT.InventoryLogic;
 using HarmonyLib;
-using Newtonsoft.Json.Linq;
-using SPT.Common.Http;
+using System.Text.Json.Nodes;
+using SPTushonka.Common.Http;
 using UnityEngine;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
@@ -22,16 +24,16 @@ namespace HideoutSiege
         private static bool patched;
 
         /// <summary>Once, a moment after the game's started (PIT Fireteams loads after this mod).</summary>
-        internal static void PatchLater(Harmony harmony)
+        internal static void PatchLater()
         {
             if (patched || Time.frameCount < 30) return;
             patched = true;
-            SiegeCompat.QuietHunts(harmony);
+            SiegeCompat.QuietHunts();
             var target = AccessTools.Method(AccessTools.TypeByName("pitTeam.Patches.SyntheticTeammateAutoJoinLoader"), "LoadAutoJoinAccountIds");
             if (target == null) return;
             try
             {
-                harmony.Patch(target, postfix: new HarmonyMethod(typeof(SiegeBarracks), nameof(Everyone)));
+                new EveryonePatch(target).Enable();
                 Plugin.Log.LogInfo("[compat] PIT Fireteams: with the Barracks built, all your teammates come to defend the hideout.");
             }
             catch (Exception e) { Plugin.Log.LogWarning("[compat] Couldn't hook PIT Fireteams' teammates for the Barracks: " + e.Message); }
@@ -39,16 +41,16 @@ namespace HideoutSiege
             try
             {
                 var ensure = AccessTools.Method(AccessTools.TypeByName("pitTeam.Patches.SyntheticTeammateAutoJoinLoader"), "EnsureLoaded");
-                if (ensure != null) harmony.Patch(ensure, postfix: new HarmonyMethod(typeof(SiegeBarracks), nameof(DropGone)));
+                if (ensure != null) new DropGonePatch(ensure).Enable();
                 var start = AccessTools.Method(AccessTools.TypeByName("pitTeam.Patches.RaidStartPatch"), "PatchPostfix");
-                if (start != null) harmony.Patch(start, postfix: new HarmonyMethod(typeof(SiegeBarracks), nameof(SpawnOnlyMates)));
+                if (start != null) new SpawnOnlyMatesPatch(start).Enable();
             }
             catch (Exception e) { Plugin.Log.LogWarning("[compat] Couldn't hook PIT Fireteams' group for teammates you've let go: " + e.Message); }
             var store = AccessTools.Method(AccessTools.TypeByName("pitTeam.Modules.InteractableObjects"), "StoreEquipment", new[] { typeof(Profile) });
             if (store == null) return;
             try
             {
-                harmony.Patch(store, prefix: new HarmonyMethod(typeof(SiegeBarracks), nameof(IssueGun)));
+                new IssueGunPatch(store).Enable();
                 issuing = true;
                 Plugin.Log.LogInfo("[compat] PIT Fireteams: a teammate who comes to a siege with no gun is given the hideout's spare shotgun.");
             }
@@ -88,6 +90,14 @@ namespace HideoutSiege
         private static void IssueGun(Profile profile)
         {
             if (SiegeLauncher.Selected) GiveSpare(profile);
+        }
+
+        private sealed class IssueGunPatch : TargetedPatch
+        {
+            internal IssueGunPatch(MethodBase target) : base(target) { }
+
+            [PatchPrefix]
+            private static void Prefix(Profile profile) => IssueGun(profile);
         }
 
         /// <summary>The hideout's spare shotgun and shells, onto a profile with no gun. Whether he's got a gun now.</summary>
@@ -154,13 +164,13 @@ namespace HideoutSiege
             if (!SiegeCompat.PitInstalled) return null;
             try
             {
-                var json = JToken.Parse(RequestHandler.GetJson("/singleplayer/pitfireteam/teammates") ?? "null");
-                var list = json.Type == JTokenType.Array ? (JArray)json : json["data"] as JArray;
+                var json = Json.Parse(RequestHandler.GetJson("/singleplayer/pitfireteam/teammates") ?? "null");
+                var list = json as JsonArray ?? (json as JsonObject)?["data"] as JsonArray;
                 if (list == null) return null;
                 var ids = new List<string>();
                 foreach (var t in list)
                 {
-                    string id = (string)(t["Aid"] ?? t["aid"]);
+                    string id = (t as JsonObject)?["Aid"]?.ToString();
                     if (!string.IsNullOrEmpty(id) && !ids.Contains(id)) ids.Add(id);
                 }
                 foreach (var id in everMate) if (!ids.Contains(id)) gone.Add(id);
@@ -193,6 +203,14 @@ namespace HideoutSiege
             catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't bring all your teammates for the Barracks: " + e.Message); }
         }
 
+        private sealed class EveryonePatch : TargetedPatch
+        {
+            internal EveryonePatch(MethodBase target) : base(target) { }
+
+            [PatchPostfix]
+            private static void Postfix(ref IReadOnlyList<string> __result) => Everyone(ref __result);
+        }
+
         // After PIT's put the group together for the raid screen: the ones let go of taken out of it (PIT only ever adds to it,
         // so a teammate deleted at the menu stayed in the group and on the screen until the game was restarted).
         private static void DropGone(EFT.UI.Matchmaker.MatchmakerPlayersController controller)
@@ -212,6 +230,14 @@ namespace HideoutSiege
             catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't take teammates you've let go of out of the group: " + e.Message); }
         }
 
+        private sealed class DropGonePatch : TargetedPatch
+        {
+            internal DropGonePatch(MethodBase target) : base(target) { }
+
+            [PatchPostfix]
+            private static void Postfix(EFT.UI.Matchmaker.MatchmakerPlayersController controller) => DropGone(controller);
+        }
+
         // As the raid starts (PIT's list of who to bring has just been made): only teammates still on your roster. One that
         // isn't would fail the whole squad.
         private static void SpawnOnlyMates()
@@ -228,6 +254,14 @@ namespace HideoutSiege
                 Plugin.Log.LogInfo($"[siege] PIT Fireteams: {string.Join(", ", dropped)} aren't your teammates any more, so they're not brought ({ids.Count} are).");
             }
             catch (Exception e) { Plugin.Log.LogWarning("[siege] Couldn't check PIT's squad against your teammates: " + e.Message); }
+        }
+
+        private sealed class SpawnOnlyMatesPatch : TargetedPatch
+        {
+            internal SpawnOnlyMatesPatch(MethodBase target) : base(target) { }
+
+            [PatchPostfix]
+            private static void Postfix() => SpawnOnlyMates();
         }
 
         /// <summary>As the siege's first preparation starts, on the host: your PIT teammates are moved into the Barracks.</summary>
@@ -264,12 +298,13 @@ namespace HideoutSiege
     // Another mod's bot placement (ABPS) sets the most bots in a raid to none on the siege's map, as there's nowhere on it
     // for its own: PIT Fireteams' teammates come in through the game's spawner, which then never let them start. In a
     // siege it's 30 at least.
-    [HarmonyLib.HarmonyPatch(typeof(EFT.BotsController), nameof(EFT.BotsController.SetSettings))]
-    internal static class SiegeBotCapPatch
+    internal sealed class SiegeBotCapPatch : ModulePatch
     {
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(EFT.BotsController), nameof(EFT.BotsController.SetSettings));
+
         internal const int Least = 30;
 
-        [HarmonyLib.HarmonyPrefix]
+        [PatchPrefix]
         private static void Prefix(ref int maxCount)
         {
             if (!SiegeLauncher.Selected || maxCount >= Least) return;

@@ -2,6 +2,8 @@ using System;
 using EFT.CameraControl;
 using HarmonyLib;
 using UnityEngine;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
@@ -10,12 +12,13 @@ namespace HideoutSiege
     /// material gone with him): it threw every frame it was in view, 2,534 times in one siege (2026-12-13), and each error
     /// written to the log cost frames. Such a smoke isn't drawn, and is cleared so it isn't tried again.
     /// </summary>
-    [HarmonyPatch(typeof(MuzzleSmoke), nameof(MuzzleSmoke.OnRenderObject))]
-    internal static class SiegeSmokeGuard
+    internal sealed class SiegeSmokeGuard : ModulePatch
     {
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(MuzzleSmoke), nameof(MuzzleSmoke.OnRenderObject));
+
         private static bool told;
 
-        [HarmonyPrefix]
+        [PatchPrefix]
         private static bool Prefix(MuzzleSmoke __instance)
         {
             if (__instance == null) return false;
@@ -24,7 +27,7 @@ namespace HideoutSiege
             return false;
         }
 
-        [HarmonyFinalizer]
+        [PatchFinalizer]
         private static Exception Finalizer(MuzzleSmoke __instance, Exception __exception)
         {
             if (__exception == null) return null;

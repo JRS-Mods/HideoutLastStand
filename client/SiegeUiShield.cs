@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
+using Il2CppInterop.Runtime;
 
 namespace HideoutSiege
 {
@@ -34,7 +35,7 @@ namespace HideoutSiege
             Make();
             if (!patches.TryGetValue(key, out var patch) || patch.Patch == null)
             {
-                var go = new GameObject("shield " + key, typeof(RectTransform));
+                var go = new GameObject("shield " + key, new[] { Il2CppType.Of<RectTransform>() });
                 go.transform.SetParent(canvas.transform, false);
                 var image = go.AddComponent<Image>();
                 image.color = new Color(0f, 0f, 0f, 0f);

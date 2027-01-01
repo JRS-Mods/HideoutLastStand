@@ -48,6 +48,8 @@ namespace HideoutSiege
         /// </summary>
         internal sealed class Boost : MonoBehaviour
         {
+            public Boost(System.IntPtr pointer) : base(pointer) { }
+
             private AmbientMode wasMode;
             private Color wasLight;
             private float wasIntensity;
@@ -85,6 +87,8 @@ namespace HideoutSiege
         /// </summary>
         internal sealed class Lift : MonoBehaviour
         {
+            public Lift(System.IntPtr pointer) : base(pointer) { }
+
             private AmbientMode wasMode;
             private Color wasLight;
             private float wasIntensity;

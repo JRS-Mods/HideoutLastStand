@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using Comfort.Common;
 using EFT;
@@ -48,7 +49,7 @@ namespace HideoutSiege
             get
             {
                 var screens = EFT.UI.Screens.EftScreenManager.Instance;
-                return screens != null && Singleton<GameWorld>.Instance is HideoutGameWorld && screens.CheckCurrentScreen(EFT.UI.Screens.EEftScreenType.BattleUI);
+                return screens != null && Interop.IsHideout(Singleton<GameWorld>.Instance) && screens.CheckCurrentScreen(EFT.UI.Screens.EEftScreenType.BattleUI);
             }
         }
 
@@ -72,6 +73,9 @@ namespace HideoutSiege
         internal static bool IsPractice => CurrentMode == Practice;
         internal static bool IsEndless => CurrentMode == Endless;
 
+        /// <summary>Whether the server lets players start this siege of their own (the invasion's always on).</summary>
+        internal static bool OwnSiegeOn(string mode) => mode == Practice ? SiegeRules.Practice : mode != Endless || SiegeRules.Endless;
+
         /// <summary>Which hideout a practice or endless is of: "shared" for the shared hideout, "" for your own.</summary>
         internal static string Place = "";
 
@@ -87,6 +91,7 @@ namespace HideoutSiege
         /// <param name="inShared">A practice or endless of the shared hideout rather than your own: gone into first if you're not in it.</param>
         internal static bool Launch(string mode = "", bool inShared = false)
         {
+            if (!OwnSiegeOn(mode)) { Plugin.Log.LogWarning($"[siege] The server has {mode} sieges switched off."); return false; }
             inShared &= mode == Practice || mode == Endless;
             // Your own siege, or the invasion of your own hideout, from inside the shared hideout: your own's put back first.
             if (SharedHideout.In && mode != Shared && !inShared)
@@ -101,18 +106,19 @@ namespace HideoutSiege
                 return true;
             }
             var app = Singleton<ClientApplication<IEftSession>>.Instance as TarkovApplication;
-            var menu = app == null ? null : Traverse.Create(app).Field<MainMenuShowOperation>("_menuOperation").Value;
+            var menu = app?._menuOperation;
             if (menu == null) { Plugin.Log.LogWarning("Not at the main menu yet."); return false; }
             if (!MenuReady) { Plugin.Log.LogInfo($"The menu's still loading: the siege waits until it's ready (on {EFT.UI.Screens.EftScreenManager.Instance?.CurrentScreenController?.ScreenType.ToString() ?? "no screen"})."); return false; }
 
             var location = app.Session.LocationSettings.locations.Values.FirstOrDefault(l => IsSiege(l.Id));
             if (location == null) { Plugin.Log.LogError("The server has no siege location: is HideoutSiege.Server installed?"); return false; }
 
-            var settings = app.CurrentRaidSettings;
-            var offline = Traverse.Create(menu).Field<RaidSettings>("raidSettings_1").Value;
-            if (saved == null) saved = new Saved(settings, offline);
-            Prepare(settings, location);
-            if (offline != null) Prepare(offline, location);
+            var matchmaker = menu.Matchmaker;
+            if (matchmaker == null) { Plugin.Log.LogWarning("The menu has no matchmaker yet."); return false; }
+            // Every copy the raid screens might read: the application's, the menu's, and the matchmaker's own and offline ones.
+            var copies = Copies(app.CurrentRaidSettings, menu._raidSettings, matchmaker._raidSettings, matchmaker._offlineRaidSettings);
+            if (saved == null) saved = new Saved(copies);
+            foreach (var copy in copies) Prepare(copy, location);
             // Before the hideout's read: a siege of your own doesn't use up the invasion's roll.
             Mode = mode ?? "";
             Place = inShared ? Shared : "";
@@ -120,7 +126,17 @@ namespace HideoutSiege
             SiegeOwner.Tell();
             try
             {
-                string said = SPT.Common.Http.RequestHandler.PostJson(SiegeIds.RouteMode, Newtonsoft.Json.JsonConvert.SerializeObject(new { Mode, InShared = inShared }));
+                string said = SPTushonka.Common.Http.RequestHandler.PostJson(SiegeIds.RouteMode, Json.Write(new { Mode, InShared = inShared }));
+                // The server's switched this practice or endless off since the menu last asked: its button goes.
+                if (said != null && said.Contains("\"Off\""))
+                {
+                    Mode = "";
+                    Place = "";
+                    Restore();
+                    if (mode == Practice) SiegeRules.Practice = false; else SiegeRules.Endless = false;
+                    Plugin.Log.LogWarning($"[siege] The server refused the {mode}: it's switched off there.");
+                    return false;
+                }
                 // The server doesn't have you in the shared hideout (it was restarted, or put you out): nothing to defend there.
                 if ((mode == Shared || inShared) && said != null && said.Contains("Refused"))
                 {
@@ -132,41 +148,36 @@ namespace HideoutSiege
                 }
             }
             catch (System.Exception e) { Plugin.Log.LogWarning("[siege] Couldn't tell the server which siege this is: " + e.Message); }
-            AccessTools.Method(typeof(MainMenuShowOperation), "method_52").Invoke(menu, null);
+            matchmaker.ShowMatchmakerAcceptScreen();
             return true;
+        }
+
+        private static List<RaidSettings> Copies(params RaidSettings[] all)
+        {
+            var copies = new List<RaidSettings>();
+            foreach (var s in all) if (s != null && !copies.Exists(c => Interop.Same(c, s))) copies.Add(s);
+            return copies;
         }
 
         // A siege borrows the raid settings. Put them back afterwards so your next normal raid isn't affected.
         private sealed class Saved
         {
-            private readonly RaidSettings main, offline;
-            private readonly LocationSettings.Location location, offlineLocation;
-            private readonly bool bosses, offlineBosses;
-            private readonly ESideType side;
+            private readonly List<(RaidSettings Settings, LocationSettings.Location Location, bool Bosses, ESideType Side)> was = new();
 
-            internal Saved(RaidSettings main, RaidSettings offline)
+            internal Saved(List<RaidSettings> copies)
             {
-                this.main = main;
-                this.offline = offline;
-                location = main.SelectedLocation;
-                bosses = main.WavesSettings.IsBosses;
-                side = main.Side;
-                if (offline != null)
-                {
-                    offlineLocation = offline.SelectedLocation;
-                    offlineBosses = offline.WavesSettings.IsBosses;
-                }
+                foreach (var s in copies) was.Add((s, s.SelectedLocation, s.WavesSettings.IsBosses, s.Side));
             }
 
             internal void Apply()
             {
-                main.SelectedLocation = location;
-                main.WavesSettings.IsBosses = bosses;
-                main.Side = side;
-                if (offline != null)
+                foreach (var (s, location, bosses, side) in was)
                 {
-                    offline.SelectedLocation = offlineLocation;
-                    offline.WavesSettings.IsBosses = offlineBosses;
+                    s.SelectedLocation = location;
+                    var waves = s.WavesSettings;
+                    waves.IsBosses = bosses;
+                    s.WavesSettings = waves;
+                    s.Side = side;
                 }
             }
         }
@@ -187,8 +198,10 @@ namespace HideoutSiege
             settings.SelectedDateTime = EDateTime.CURR;
             settings.RaidMode = ERaidMode.Local;
             settings.IsPveOffline = true;
-            settings.WavesSettings.IsBosses = false;
-            settings.WavesSettings.BotAmount = EBotAmount.AsOnline;
+            var waves = settings.WavesSettings;
+            waves.IsBosses = false;
+            waves.BotAmount = EBotAmount.AsOnline;
+            settings.WavesSettings = waves;
             settings.BotSettings.BotAmount = EBotAmount.AsOnline;
         }
     }

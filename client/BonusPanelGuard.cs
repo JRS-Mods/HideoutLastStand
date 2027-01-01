@@ -3,6 +3,8 @@ using Comfort.Common;
 using EFT;
 using EFT.Hideout;
 using HarmonyLib;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
@@ -14,12 +16,13 @@ namespace HideoutSiege
     /// throws, and whatever changed the bonus stops part-way: the next upgrade, the generator switch, or the game's own reload of
     /// the profile, which left the game on the loading icon on leaving the shared hideout. A gone panel now stops listening.
     /// </summary>
-    [HarmonyPatch(typeof(BonusesPanel), nameof(BonusesPanel.OnBonusChanged))]
-    internal static class BonusPanelGuard
+    internal sealed class BonusPanelGuard : ModulePatch
     {
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(BonusesPanel), nameof(BonusesPanel.OnBonusChanged));
+
         private static int dropped;
 
-        [HarmonyPrefix]
+        [PatchPrefix]
         private static bool Prefix(BonusesPanel __instance)
         {
             if (__instance != null && __instance._positiveBonusesPanel != null && __instance._negativeBonusesPanel != null) return true;

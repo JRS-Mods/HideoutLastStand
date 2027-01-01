@@ -4,6 +4,7 @@ using System.Reflection;
 using EFT;
 using HarmonyLib;
 using UnityEngine;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
@@ -35,36 +36,38 @@ namespace HideoutSiege
     }
 
     // Footsteps, landing, turning on the spot and the rattle of their gear.
-    [HarmonyPatch]
-    internal static class QuietFeetPatch
+    internal sealed class QuietFeetPatch : TargetedPatch
     {
-        private static IEnumerable<MethodBase> TargetMethods()
+        internal QuietFeetPatch(MethodBase target) : base(target) { }
+
+        internal static IEnumerable<MethodBase> Targets()
         {
             yield return AccessTools.Method(typeof(Player), nameof(Player.PlayStepSound));
             yield return AccessTools.Method(typeof(Player), nameof(Player.PlayTurnSound));
-            yield return AccessTools.Method(typeof(Player), nameof(Player.PlayGroundedSound));
+            yield return AccessTools.Method(typeof(Player), nameof(Player.PlayLandingSound));
             // The one that takes the sounds to play: the other calls it.
             foreach (var method in AccessTools.GetDeclaredMethods(typeof(Player)).Where(m => m.Name == nameof(Player.PlayGearSound) && m.GetParameters().Length > 0 && m.GetParameters()[0].ParameterType != typeof(float)))
                 yield return method;
         }
 
-        [HarmonyPrefix]
+        [PatchPrefix]
         private static bool Prefix(Player __instance) => !SiegeQuiet.Is(__instance);
     }
 
     // What they say to each other. A voice only knows where it is, not whose it is; nobody else is ever where they wait.
     // Every way a voice is started, not only the usual one: other mods' bots, and voices sent from another game, come by the rest.
-    [HarmonyPatch]
-    internal static class QuietVoicePatch
+    internal sealed class QuietVoicePatch : TargetedPatch
     {
-        private static IEnumerable<MethodBase> TargetMethods()
+        internal QuietVoicePatch(MethodBase target) : base(target) { }
+
+        internal static IEnumerable<MethodBase> Targets()
         {
             foreach (string name in new[] { nameof(BaseSpeaker.Play), "PlayDirect", "PlayDirectRandom", "PlayExternal" })
                 foreach (var method in AccessTools.GetDeclaredMethods(typeof(BaseSpeaker)).Where(m => m.Name == name && m.GetParameters().Any(p => p.ParameterType == typeof(EPhraseTrigger))))
                     yield return method;
         }
 
-        [HarmonyPrefix]
+        [PatchPrefix]
         private static bool Prefix(BaseSpeaker __instance, object[] __args)
         {
             if (!SiegeLauncher.InSiege) return true;

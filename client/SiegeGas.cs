@@ -3,7 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using BepInEx.Bootstrap;
+using BepInEx.Unity.IL2CPP;
 using Comfort.Common;
 using EFT;
 using EFT.InventoryLogic;
@@ -42,7 +42,7 @@ namespace HideoutSiege
             {
                 if (looked) return installed;
                 looked = true;
-                installed = Chainloader.PluginInfos.ContainsKey(Guid);
+                installed = IL2CPPChainloader.Instance.Plugins.ContainsKey(Guid);
                 if (!installed) return false;
                 try
                 {

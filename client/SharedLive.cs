@@ -7,8 +7,8 @@ using Comfort.Common;
 using EFT;
 using EFT.Hideout;
 using EFT.InventoryLogic;
-using Newtonsoft.Json;
-using SPT.Common.Http;
+using System.Text.Json.Serialization;
+using SPTushonka.Common.Http;
 using UnityEngine;
 
 namespace HideoutSiege
@@ -148,7 +148,7 @@ namespace HideoutSiege
             {
                 if (!seen && SharedHideout.HideoutPlayer != null) seen = true;
                 if (!seen) return false;
-                return Singleton<GameWorld>.Instantiated && Singleton<GameWorld>.Instance is HideoutGameWorld && Singleton<HideoutRepresentation>.Instantiated
+                return Singleton<GameWorld>.Instantiated && Interop.IsHideout(Singleton<GameWorld>.Instance) && Singleton<HideoutRepresentation>.Instantiated
                     && Singleton<HideoutRepresentation>.Instance.AreaDatas.Count > 0;
             }
         }
@@ -187,9 +187,9 @@ namespace HideoutSiege
         {
             try
             {
-                string text = RequestHandler.PostJson(SiegeIds.RouteSharedHideout, JsonConvert.SerializeObject(new { Since = since }));
+                string text = RequestHandler.PostJson(SiegeIds.RouteSharedHideout, Json.Write(new { Since = since }));
                 if (string.IsNullOrEmpty(text)) return new State { Load = of, Error = "no answer" };
-                var state = text.ParseJsonTo<State>() ?? new State { Error = "an empty answer" };
+                var state = Json.Read<State>(text) ?? new State { Error = "an empty answer" };
                 state.Load = of;
                 if (state.Ok && state.Hideout == null) return new State { Load = of, Error = "no hideout in the answer" };
                 return state;
@@ -284,7 +284,7 @@ namespace HideoutSiege
         }
 
         private static string SlotIds(AreaInfo area) =>
-            area?.Slots == null ? "" : string.Join(",", area.Slots.Select(s => s?.Items != null && s.Items.Length > 0 && s.Items[0] != null ? s.Items[0]._id.ToString() : ""));
+            area?.Slots == null ? "" : string.Join(",", area.Slots.Select(s => s?._flatItems != null && s._flatItems.Length > 0 && s._flatItems[0] != null ? s._flatItems[0]._id.ToString() : ""));
 
         private static bool Going(AreaData d)
         {
@@ -309,7 +309,7 @@ namespace HideoutSiege
                     var a = local.FirstOrDefault(x => x.Type == type);
                     string inIt = null;
                     try { inIt = LocalSlots(rep, d); } catch (Exception) { }
-                    was[type] = new AreaWas { Level = d.CurrentLevel, Constructing = Going(d), Active = d.IsActive, CompleteTime = a?.CompleteTime ?? 0, Slots = inIt ?? SlotIds(a) };
+                    was[type] = new AreaWas { Level = d.CurrentLevel, Constructing = Going(d), Active = d.IsActive, CompleteTime = a?.CompleteTime?.GetValueOrDefault() ?? 0, Slots = inIt ?? SlotIds(a) };
                 }
             }
             foreach (var a in info.Areas ?? Array.Empty<AreaInfo>())
@@ -317,7 +317,7 @@ namespace HideoutSiege
                 var d = rep.AreaDatas.FirstOrDefault(x => (int)x.Template.Type == a.Type);
                 if (d == null) continue;
                 was.TryGetValue(a.Type, out var before);
-                var now = new AreaWas { Level = a.Level, Constructing = a.Constructing, Active = a.Active, CompleteTime = a.CompleteTime ?? 0, Slots = SlotIds(a) };
+                var now = new AreaWas { Level = a.Level, Constructing = a.Constructing, Active = a.Active, CompleteTime = a.CompleteTime?.GetValueOrDefault() ?? 0, Slots = SlotIds(a) };
                 // This game's lock: only this player can be changing it, and their change may still be on its way. It keeps what it was
                 // compared with, so what's changed since (theirs, or someone's just before the lock) is shown once it's let go.
                 if (SharedLocks.Holding(SharedLocks.AreaKind(a.Type)))
@@ -351,7 +351,7 @@ namespace HideoutSiege
                         // and showing it here would have this game finish it too.
                         if (next?.ConstructionTime != null && next.ConstructionTime.Data > 0f && !next.AutoUpgrade)
                         {
-                            d.InitConstructing(now.CompleteTime, false).ContinueWith(t =>
+                            d.InitConstructing(now.CompleteTime, false).AsManaged().ContinueWith(t =>
                                 Plugin.Log.LogWarning($"[siege] shared: showing {name}'s build: {t.Exception?.GetBaseException().Message}"), TaskContinuationOptions.OnlyOnFaulted);
                             shown.Add($"{name} being built (done in {Math.Max(0, now.CompleteTime - DateTimeExtensions.UtcNowUnixInt)} s)");
                         }
@@ -379,7 +379,7 @@ namespace HideoutSiege
                 }
                 // The game's own record of the area kept in step (it counts an install of this player's own from it).
                 Copy(a, local.FirstOrDefault(x => x.Type == a.Type));
-                if (own != null && !ReferenceEquals(own, local)) Copy(a, own.FirstOrDefault(x => x.Type == a.Type));
+                if (own != null && !Interop.Same(own, local)) Copy(a, own.FirstOrDefault(x => x.Type == a.Type));
             }
             areasWas = was;
         }
@@ -446,7 +446,7 @@ namespace HideoutSiege
 
         private static void Copy(AreaInfo from, AreaInfo to)
         {
-            if (to == null || ReferenceEquals(from, to)) return;
+            if (to == null || Interop.Same(from, to)) return;
             to.Level = from.Level;
             to.Constructing = from.Constructing;
             to.CompleteTime = from.CompleteTime;
@@ -473,15 +473,15 @@ namespace HideoutSiege
         // One slot's item, as the game makes it from the profile.
         private static Item Made(HideoutSlot slot)
         {
-            if (slot?.Items == null || slot.Items.Length == 0 || slot.Items.All(i => i == null)) return null;
-            return Singleton<ItemFactory>.Instance.FlatItemsToTree(slot.Items).Items.FirstOrDefault().Value;
+            if (slot?._flatItems == null || slot._flatItems.Length == 0 || slot._flatItems.All(i => i == null)) return null;
+            return Singleton<ItemFactory>.Instance.FlatItemsToTree(slot._flatItems).Items.FirstOrDefault().Value;
         }
 
         // The station's slots filled as the server has them, the way the game fills them as the hideout loads.
         private static string Install(HideoutRepresentation rep, AreaData d, AreaInfo a)
         {
             var behaviour = d.Template.AreaBehaviour;
-            int count = a.Slots.Count(s => s?.Items != null && s.Items.Length > 0);
+            int count = a.Slots.Count(s => s?._flatItems != null && s._flatItems.Length > 0);
             if (behaviour is IConsumer consumer && consumer.UsingItems != null)
             {
                 var items = new BarterItem[consumer.UsingItems.Length];
@@ -527,7 +527,7 @@ namespace HideoutSiege
                 added[key] = pair.Value;
             }
             if (added.Count == 0) return;
-            ItemManipulator.UpdateAreaStashes(added, controller, Singleton<ItemFactory>.Instance);
+            ItemManipulator.UpdateAreaStashes(added.ToIl2CppDictionary(), controller, Singleton<ItemFactory>.Instance);
             shown.Add("racks: " + string.Join(", ", added.Keys.Select(k => SharedHideout.AreaName((int)k))));
         }
 
@@ -539,7 +539,7 @@ namespace HideoutSiege
 
         private static void Crafts(HideoutRepresentation rep, HideoutInfo info, State state, Profile profile, bool first, List<string> shown)
         {
-            var server = info.Production ?? new Dictionary<string, ProductionData>();
+            var server = info.Production?.ToManagedDictionary() ?? new Dictionary<string, ProductionData>();
             var over = new HashSet<string>(state.Over ?? new List<string>());
             var was = craftsWas;
             if (was == null)
@@ -547,7 +547,7 @@ namespace HideoutSiege
                 // The first time: compared with the crafts the hideout loaded with (a taken one waits there, not in progress, until
                 // the server tidies it away).
                 was = new Dictionary<string, CraftWas>();
-                foreach (var pair in profile?.Hideout?.Production ?? new Dictionary<string, ProductionData>())
+                foreach (var pair in profile?.Hideout?.Production?.ToManagedDictionary() ?? new Dictionary<string, ProductionData>())
                     was[pair.Key] = Was(pair.Value, pair.Value == null || (!pair.Value.InProgress && !pair.Value.AvailableForFinish));
             }
             var now = new Dictionary<string, CraftWas>();
@@ -596,7 +596,7 @@ namespace HideoutSiege
             craftsWas = now;
             if (update.Count == 0) return;
             if (cleared.Count > 0) ClearReady(rep, cleared);
-            rep.UpdateProduction(update);
+            rep.UpdateProduction(update.ToIl2CppDictionary());
             int started = update.Count(p => p.Value != null), ended = update.Count - started;
             shown.Add($"crafts: {started} started or changed, {ended} taken or cancelled");
         }
@@ -663,7 +663,7 @@ namespace HideoutSiege
             }
             improvementsWas = now;
             if (update.Count == 0) return;
-            rep.UpdateImprovements(update);
+            rep.UpdateImprovements(update.ToIl2CppDictionary());
             shown.Add($"{update.Count} improvements");
         }
 
@@ -706,10 +706,10 @@ namespace HideoutSiege
         private static void Poses(HideoutInfo info, Profile profile, bool first, List<string> shown)
         {
             string Text(Dictionary<string, MongoID> poses) => poses == null ? "" : string.Join(",", poses.OrderBy(p => p.Key).Select(p => p.Key + "=" + p.Value));
-            string now = Text(info.MannequinPoses);
-            string was = posesWas ?? Text(profile?.Hideout?.MannequinPoses);
+            string now = Text(info.MannequinPoses.ToManagedDictionary());
+            string was = posesWas ?? Text((profile?.Hideout?.MannequinPoses).ToManagedDictionary());
             posesWas = now;
-            if (now == was || now == Text(profile?.Hideout?.MannequinPoses)) return;
+            if (now == was || now == Text((profile?.Hideout?.MannequinPoses).ToManagedDictionary())) return;
             SharedHideout.ReloadAtMenu();
             shown.Add("mannequin poses: loaded at the menu");
         }

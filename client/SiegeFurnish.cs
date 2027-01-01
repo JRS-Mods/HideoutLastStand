@@ -4,8 +4,9 @@ using System.IO;
 using System.Linq;
 using EFT;
 using EFT.Hideout;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.Json.Nodes;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -33,20 +34,20 @@ namespace HideoutSiege
 
         private sealed class Piece
         {
-            [JsonProperty("p")] public string Prop;
-            [JsonProperty("x")] public float X;
-            [JsonProperty("z")] public float Z;
-            [JsonProperty("y")] public float Y;
-            [JsonProperty("face")] public string Face = "front";
-            [JsonProperty("console")] public bool Console;
-            [JsonProperty("spot")] public bool Spot;
+            [JsonPropertyName("p")] public string Prop;
+            [JsonPropertyName("x")] public float X;
+            [JsonPropertyName("z")] public float Z;
+            [JsonPropertyName("y")] public float Y;
+            [JsonPropertyName("face")] public string Face = "front";
+            [JsonPropertyName("console")] public bool Console;
+            [JsonPropertyName("spot")] public bool Spot;
         }
 
         private sealed class Layout
         {
             // How deep it is, front to back: it stands that far out from the wall behind it.
-            [JsonProperty("depth")] public float Depth = 3f;
-            [JsonProperty("pieces")] public List<Piece> Pieces = new List<Piece>();
+            [JsonPropertyName("depth")] public float Depth = 3f;
+            [JsonPropertyName("pieces")] public List<Piece> Pieces = new List<Piece>();
         }
 
         private static Dictionary<string, Prop> props;
@@ -58,9 +59,9 @@ namespace HideoutSiege
             try
             {
                 string folder = Path.Combine(Plugin.Folder, "rooms");
-                props = JsonConvert.DeserializeObject<Dictionary<string, Prop>>(File.ReadAllText(Path.Combine(folder, "props.json")));
-                layouts = JsonConvert.DeserializeObject<Dictionary<string, JToken>>(File.ReadAllText(Path.Combine(folder, "layouts.json")))
-                    .Where(p => p.Value.Type == JTokenType.Object).ToDictionary(p => p.Key, p => p.Value.ToObject<Layout>());
+                props = Json.Read<Dictionary<string, Prop>>(File.ReadAllText(Path.Combine(folder, "props.json")));
+                layouts = Json.Read<Dictionary<string, JsonNode>>(File.ReadAllText(Path.Combine(folder, "layouts.json")))
+                    .Where(p => p.Value is JsonObject).ToDictionary(p => p.Key, p => p.Value.Deserialize<Layout>(Json.Options));
                 return true;
             }
             catch (Exception e)
@@ -341,11 +342,11 @@ namespace HideoutSiege
                 string doneFile = Path.Combine(BepInEx.Paths.ConfigPath, $"jrs.hideoutsiege.furnished.{id}.json");
                 if (File.Exists(doneFile)) File.Delete(doneFile);
                 if (!File.Exists(decorFile)) return;
-                var decor = JObject.Parse(File.ReadAllText(decorFile));
-                var ours = decor.Properties().Where(p => p.Name.StartsWith(Mine)).Select(p => p.Name).ToList();
+                if (!(JsonNode.Parse(File.ReadAllText(decorFile)) is JsonObject decor)) return;
+                var ours = decor.Select(p => p.Key).Where(name => name.StartsWith(Mine)).ToList();
                 if (ours.Count == 0) return;
                 foreach (string key in ours) decor.Remove(key);
-                File.WriteAllText(decorFile, decor.ToString(Formatting.Indented));
+                File.WriteAllText(decorFile, decor.ToJsonString(Json.Indented));
                 const System.Reflection.BindingFlags Hidden = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
                 var interiors = ModTypes.Find("HideoutInteriors", "HideoutInteriors.Interiors");
                 if (interiors != null && interiors.GetField("profileId", Hidden)?.GetValue(null) as string == id)

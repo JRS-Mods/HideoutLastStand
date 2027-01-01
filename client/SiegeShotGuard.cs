@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using EFT;
 using HarmonyLib;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 
 namespace HideoutSiege
 {
@@ -10,13 +12,14 @@ namespace HideoutSiege
     /// attacker took no more damage, stood frozen and was still counted alive, the wave never ending) still puts him down.
     /// The error goes on as it would have, said in full once, so whatever's behind it can be found.
     /// </summary>
-    [HarmonyPatch(typeof(Player), nameof(Player.ApplyShot))]
-    internal static class SiegeShotGuard
+    internal sealed class SiegeShotGuard : ModulePatch
     {
+        protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(Player), nameof(Player.ApplyShot));
+
         private static readonly Dictionary<BotOwner, int> failed = new Dictionary<BotOwner, int>();
         private static bool told;
 
-        [HarmonyFinalizer]
+        [PatchFinalizer]
         private static Exception Finalizer(Player __instance, Exception __exception)
         {
             if (__exception == null) return null;

@@ -1,6 +1,6 @@
 bin/
 obj/
-dist/
+/HideoutLastStand-*.zip
 *.user
 dev/remote_seed/
 dev/last_remote_server.log
@@ -26,6 +26,10 @@ CHECKLIST-*.md
 FIXES-*.md
 REVIEW-*.md
 TESTLIST-*.md
-assets/bundles/
 assets/tablet/
 assets/rugged tablet 3d model.zip
+
+# SPT 5 test driver output: runs, profile backups
+dev/v5/runs/
+dev/v5/backups/
+HideoutLastStand.zip
